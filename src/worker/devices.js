@@ -19,7 +19,8 @@ import { handlePlaylistTvApi, liveOrderFor } from './playlists.js';
 import { handleProfileTvApi } from './profiles.js';
 import { handleListsTvApi } from './lists.js';
 import { handleHistoryTvApi } from './history.js';
-import { json, randomToken, sha256hex, ipOf, body } from './auth.js';
+import { json, randomToken, sha256hex, ipOf, body, isAdminEmail } from './auth.js';
+import { mapsFor, handleMapsTv } from './maps.js';
 import { betaFor } from './beta.js';
 import { checkEnding } from './licenses.js';
 import { tvMeExtras, handleResellerTvApi } from './reseller.js';
@@ -178,7 +179,9 @@ async function tvMe(request, env) {
   const verify = await tvVerifyList(env, { ...d, app_version: version || d.app_version }).catch(() => []);
   // Nov 28, 2026: the account's playlist order for live channels (account playlist ids, primary first).
   const liveOrder = await liveOrderFor(env, d.user_id).catch(() => []);
-  return json({ email: d.email, name: d.name, deviceId: d.id, beta: await betaFor(env, d.id), sendLog: await wantsLog(env, d.id), ...extras, ...(postal ? { postal } : {}), verify, liveOrder });
+  // Nov 29, 2026: shared channel maps this account's playlists use (an admin's TV may be asked to build one).
+  const maps = await mapsFor(env, d, isAdminEmail(env, String(d.email || '').toLowerCase())).catch(() => []);
+  return json({ email: d.email, name: d.name, deviceId: d.id, beta: await betaFor(env, d.id), sendLog: await wantsLog(env, d.id), ...extras, ...(postal ? { postal } : {}), verify, liveOrder, maps });
 }
 
 // ---------------------------------------------------------------- cloud backups (TV side)
@@ -291,6 +294,12 @@ export async function handleTvApi(request, env, realUrl) {
   if (!p.startsWith('/api/tv/')) return null;
   const pl = (await handlePlaylistTvApi(request, env, p, url)) || (await handleProfileTvApi(request, env, p)) || (await handleListsTvApi(request, env, p)) || (await handleHistoryTvApi(request, env, p));
   if (pl) return pl;
+  if (p.startsWith('/api/tv/maps/')) {
+    const d = await deviceFor(request, env);
+    if (!d) return json({ error: 'This device is not linked.' }, 401);
+    const r = await handleMapsTv(request, env, url, d, isAdminEmail(env, String(d.email || '').toLowerCase()));
+    if (r) return r;
+  }
   const s8 = await handleResellerTvApi(request, env, p);
   if (s8) return s8;
   if (p === '/api/tv/me') return request.method === 'GET' ? tvMe(request, env) : json({ error: 'Use GET.' }, 405);

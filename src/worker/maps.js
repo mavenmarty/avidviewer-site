@@ -1,0 +1,199 @@
+// Shared channel maps (Nov 29, 2026, owner: most playlists in Avid Viewer have the same catalog, so its channels and
+// categories are worked out once, not on every TV).
+//
+// A map is created in Admin › Channel maps from one of the admin's own playlists: its live category names become the
+// map's signature. Any account playlist whose catalog (sent by its TV, names and ids only, never logins) shares most of
+// those category names uses the map. One of the admin's TVs builds the map with the TV's own rules and uploads it; TVs
+// then download it (GET /api/tv/maps/item) and look channels up by id instead of running the rules. The admin's fixes
+// are kept as overrides and sent with the map.
+import { json, body } from './auth.js';
+
+function clip(v, n) { return typeof v === 'string' ? v.trim().slice(0, n) : ''; }
+
+const MATCH = 0.6; // share of category names in common (of the smaller set) for a catalog to use a map
+const MAP_MAX = 1_900_000;
+
+/** How alike two sets of category names are: the share of the smaller set found in the other. */
+function likeness(a, b) {
+  if (!a.length || !b.length) return 0;
+  const [small, big] = a.length <= b.length ? [a, new Set(b)] : [b, new Set(a)];
+  let n = 0; for (const x of small) if (big.has(x)) n++;
+  return n / small.length;
+}
+
+/** The map a catalog with these live category names uses, if any. */
+export async function mapForNames(env, names) {
+  if (!names.length) return null;
+  const maps = (await env.DB.prepare('SELECT id, signature FROM channel_maps').all()).results;
+  let best = null, score = 0;
+  for (const m of maps) {
+    let sig; try { sig = JSON.parse(m.signature); } catch { continue; }
+    const s = likeness(names, sig);
+    if (s >= MATCH && s > score) { best = m.id; score = s; }
+  }
+  return best;
+}
+
+/** Category names of a saved catalog, read by the database (not parsed here). */
+async function namesOf(env, playlistId) {
+  const r = await env.DB.prepare(`SELECT (SELECT json_group_array(json_extract(value, '$.n')) FROM json_each(data, '$.live')) AS names
+    FROM playlist_catalogs WHERE playlist_id = ?1`).bind(playlistId).first();
+  try { return JSON.parse(r?.names || '[]').filter(Boolean); } catch { return []; }
+}
+
+/** Matches every saved catalog against the maps again (after a map is created or removed). */
+async function rematchAll(env) {
+  const rows = (await env.DB.prepare(`SELECT playlist_id, (SELECT json_group_array(json_extract(value, '$.n')) FROM json_each(data, '$.live')) AS names
+    FROM playlist_catalogs`).all()).results;
+  for (const r of rows) {
+    let names = []; try { names = JSON.parse(r.names || '[]').filter(Boolean); } catch {}
+    const id = await mapForNames(env, names);
+    await env.DB.prepare('UPDATE playlist_catalogs SET map_id = ?1 WHERE playlist_id = ?2').bind(id, r.playlist_id).run();
+  }
+}
+
+/** For /api/tv/me: the maps this account's playlists use; [build] asks an admin's TV to build one. */
+export async function mapsFor(env, d, admin) {
+  const rows = (await env.DB.prepare(`SELECT c.playlist_id AS pl, m.id, m.version, m.updated_at, m.want_build, m.source
+    FROM playlist_catalogs c JOIN channel_maps m ON m.id = c.map_id WHERE c.user_id = ?1`).bind(d.user_id).all()).results;
+  return rows.map((r) => ({ pl: r.pl, id: r.id, v: r.version, rev: r.updated_at, build: Boolean(admin && (r.want_build || !r.version) && r.source === r.pl) }));
+}
+
+async function tvMap(env, url) {
+  const id = clip(url.searchParams.get('id'), 40);
+  const m = await env.DB.prepare('SELECT id, data, version, updated_at, overrides FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m || !m.data) return json({ error: 'No map yet.' }, 404);
+  let overrides = {}; try { overrides = JSON.parse(m.overrides || '{}'); } catch {}
+  // The map is sent as stored (text), with the overrides beside it.
+  return new Response(`{"id":${JSON.stringify(m.id)},"v":${m.version},"rev":${m.updated_at},"overrides":${JSON.stringify(overrides)},"map":${m.data}}`,
+    { headers: { 'content-type': 'application/json' } });
+}
+
+async function tvMapBuild(request, env, d, admin) {
+  if (!admin) return json({ error: 'Only an admin\'s TV builds maps.' }, 403);
+  const text = await request.text();
+  if (text.length > MAP_MAX) return json({ error: 'Too big.' }, 413);
+  let b; try { b = JSON.parse(text); } catch { return json({ error: 'Not JSON.' }, 400); }
+  const id = clip(b?.id, 40);
+  const m = await env.DB.prepare('SELECT id FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m) return json({ error: 'No such map.' }, 404);
+  const map = b?.map;
+  if (!map || !Array.isArray(map.cats) || typeof map.ch !== 'object') return json({ error: 'Not a map.' }, 400);
+  const now = Date.now();
+  await env.DB.prepare('UPDATE channel_maps SET data = ?1, version = version + 1, built_at = ?2, built_by = ?3, want_build = 0, updated_at = ?2 WHERE id = ?4')
+    .bind(JSON.stringify({ cats: map.cats.slice(0, 500).map((c) => clip(String(c), 80)), ch: map.ch }), now, d.id, id).run();
+  return json({ ok: true });
+}
+
+/** /api/tv/maps/*, for a linked device ([admin]: the device's account is an admin). */
+export async function handleMapsTv(request, env, url, d, admin) {
+  if (url.pathname === '/api/tv/maps/item' && request.method === 'GET') return tvMap(env, url);
+  if (url.pathname === '/api/tv/maps/build' && request.method === 'POST') return tvMapBuild(request, env, d, admin);
+  return null;
+}
+
+// ---------------------------------------------------------------- admin
+async function adminMaps(env, user) {
+  const maps = (await env.DB.prepare(`SELECT m.id, m.label, m.version, m.built_at, m.want_build, m.source, m.overrides, m.updated_at,
+      length(m.data) AS size, (SELECT count(*) FROM playlist_catalogs c WHERE c.map_id = m.id) AS used,
+      (SELECT count(DISTINCT c.user_id) FROM playlist_catalogs c WHERE c.map_id = m.id) AS accounts
+    FROM channel_maps m ORDER BY m.created_at`).all()).results
+    .map((m) => { let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {} return { ...m, overrides: undefined, fixes: Object.keys(o.cat || {}).length }; });
+  // The admin's own playlists with a catalog, to make a map from.
+  const mine = (await env.DB.prepare(`SELECT a.id, a.name, c.map_id, (SELECT count(*) FROM json_each(c.data, '$.live')) AS cats
+    FROM account_playlists a JOIN playlist_catalogs c ON c.playlist_id = a.id WHERE a.user_id = ?1 AND a.removing = 0 ORDER BY a.live_rank IS NULL, a.live_rank, a.created_at`).bind(user.id).all()).results;
+  return json({ maps, mine });
+}
+
+async function adminMapCreate(request, env, user, audit) {
+  const b = await body(request);
+  const pl = clip(b?.playlistId, 40);
+  const label = clip(String(b?.label || '').trim(), 60) || 'Shared map';
+  const own = await env.DB.prepare('SELECT 1 FROM account_playlists WHERE id = ?1 AND user_id = ?2').bind(pl, user.id).first();
+  if (!own) return json({ error: 'Choose one of your playlists.' }, 400);
+  const names = await namesOf(env, pl);
+  if (names.length < 5) return json({ error: 'That playlist\'s TV hasn\'t sent its channels yet.' }, 400);
+  const id = 'map_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+  const now = Date.now();
+  await env.DB.prepare('INSERT INTO channel_maps (id, label, signature, source, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)')
+    .bind(id, label, JSON.stringify(names), pl, now).run();
+  await rematchAll(env);
+  await audit(env, user, 'map.create', null, label);
+  return json({ ok: true, id });
+}
+
+async function adminMapRebuild(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40);
+  await env.DB.prepare('UPDATE channel_maps SET want_build = 1, updated_at = ?1 WHERE id = ?2').bind(Date.now(), id).run();
+  await audit(env, user, 'map.rebuild', null, id);
+  return json({ ok: true });
+}
+
+async function adminMapRemove(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE playlist_catalogs SET map_id = NULL WHERE map_id = ?1').bind(id),
+    env.DB.prepare('DELETE FROM channel_maps WHERE id = ?1').bind(id),
+  ]);
+  await audit(env, user, 'map.remove', null, id);
+  return json({ ok: true });
+}
+
+/** A map's categories and, for a search, its channels (names from the playlist the map was made from). */
+async function adminMapView(env, url) {
+  const id = clip(url.searchParams.get('id'), 40);
+  const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 60);
+  const m = await env.DB.prepare('SELECT id, label, source, data, overrides FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m) return json({ error: 'No such map.' }, 404);
+  let map = null, o = {};
+  try { map = m.data ? JSON.parse(m.data) : null; } catch {}
+  try { o = JSON.parse(m.overrides || '{}'); } catch {}
+  const fixes = o.cat || {};
+  if (!map) return json({ id, label: m.label, built: false, categories: [], channels: [] });
+  const catOf = (chId) => fixes[chId] ?? (Array.isArray(map.ch[chId]) ? map.cats[map.ch[chId][0]] : map.cats[map.ch[chId]]);
+  const counts = {};
+  for (const k of Object.keys(map.ch)) { const c = catOf(k); if (c != null) counts[c] = (counts[c] || 0) + 1; }
+  let channels = [];
+  if (q.length >= 2 && m.source) {
+    // Names come from the source catalog, searched by the database.
+    channels = (await env.DB.prepare(`SELECT json_extract(ch.value, '$[0]') AS id, json_extract(ch.value, '$[1]') AS name, json_extract(g.value, '$.n') AS grp
+      FROM playlist_catalogs c, json_each(c.data, '$.live') g, json_each(g.value, '$.ch') ch
+      WHERE c.playlist_id = ?1 AND lower(json_extract(ch.value, '$[1]')) LIKE ?2 LIMIT 100`).bind(m.source, '%' + q + '%').all()).results
+      .map((r) => ({ id: r.id, name: r.name, from: r.grp, category: catOf(r.id) ?? null, fixed: r.id in fixes,
+        sameAs: Array.isArray(map.ch[r.id]) ? map.ch[r.id][1] : null }));
+  }
+  return json({ id, label: m.label, built: true, categories: map.cats.concat(Object.values(fixes)).filter((c, i, a) => a.indexOf(c) === i).map((c) => ({ name: c, count: counts[c] || 0 })), channels });
+}
+
+async function adminMapFix(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40), ch = clip(b?.ch, 120);
+  const cat = b?.category == null ? null : clip(String(b.category).trim(), 80);
+  const m = await env.DB.prepare('SELECT overrides FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m || !ch) return json({ error: 'No such map.' }, 404);
+  let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {}
+  o.cat = o.cat || {};
+  if (cat) o.cat[ch] = cat; else delete o.cat[ch];
+  await env.DB.prepare('UPDATE channel_maps SET overrides = ?1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(o), Date.now(), id).run();
+  await audit(env, user, 'map.fix', null, `${ch} → ${cat || '(as built)'}`);
+  return json({ ok: true });
+}
+
+/** /api/admin/maps*, for an admin. */
+export async function handleMapsAdmin(request, env, url, user, audit) {
+  const p = url.pathname;
+  if (request.method === 'GET') {
+    if (p === '/api/admin/maps') return adminMaps(env, user);
+    if (p === '/api/admin/maps/view') return adminMapView(env, url);
+    return null;
+  }
+  switch (p) {
+    case '/api/admin/maps/create': return adminMapCreate(request, env, user, audit);
+    case '/api/admin/maps/rebuild': return adminMapRebuild(request, env, user, audit);
+    case '/api/admin/maps/remove': return adminMapRemove(request, env, user, audit);
+    case '/api/admin/maps/fix': return adminMapFix(request, env, user, audit);
+  }
+  return null;
+}

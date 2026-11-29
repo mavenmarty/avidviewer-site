@@ -20,7 +20,8 @@
     if (!rows.length) { var e = el('tr'); var td = el('td', 'soft', 'Nothing yet.'); td.colSpan = head.length; e.appendChild(td); t.appendChild(e); }
     rows.forEach(function (r) { var row = el('tr'); r.cells.forEach(function (c) { row.appendChild(el('td', null, c)); }); if (r.onclick) { row.tabIndex = 0; row.addEventListener('click', r.onclick); row.addEventListener('keydown', function (e) { if (e.key === 'Enter') r.onclick(); }); } t.appendChild(row); });
   }
-  var ACTIONS = { suspend: 'Suspended', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
+  var ACTIONS = {
+    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
   var LENGTHS = [['7d', '7 days'], ['1m', '1 month'], ['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['perpetual', 'Perpetual']];
@@ -60,7 +61,7 @@
   function tab(name) {
     document.querySelectorAll('[role=tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.tab === name)); });
     document.querySelectorAll('[data-panel]').forEach(function (p) { p.hidden = p.dataset.panel !== name; });
-    ({ dash: loadStats, reports: loadReports, people: loadUsers, audit: loadAudit, news: loadNews, beta: loadBeta })[name]();
+    ({ dash: loadStats, reports: loadReports, people: loadUsers, audit: loadAudit, news: loadNews, beta: loadBeta, maps: loadMaps })[name]();
   }
   document.querySelectorAll('[role=tab]').forEach(function (b) { b.addEventListener('click', function () { tab(b.dataset.tab); }); });
 
@@ -391,6 +392,75 @@
       }));
     });
   }
+  // ---------------------------------------------------------------- shared channel maps (Nov 29, 2026)
+  var mapOpen = null, mapCats = [];
+  function loadMaps() {
+    get('/api/admin/maps').then(function (d) {
+      if (!d._ok) { $('adm-maps').textContent = d.error || 'Couldn\'t load the maps.'; return; }
+      var t = el('table', 'adm-table');
+      table(t, ['Map', 'Built', 'Used by', 'Fixes', ''], (d.maps || []).map(function (m) {
+        return { cells: [m.label + (m.size ? ' · ' + Math.round(m.size / 1024) + ' KB' : ''),
+          m.version ? 'v' + m.version + ', ' + when(m.built_at) + (m.want_build ? ' (rebuild asked)' : '') : 'Waiting for one of your TVs',
+          m.used + ' playlist' + (m.used === 1 ? '' : 's') + ' in ' + m.accounts + ' account' + (m.accounts === 1 ? '' : 's'), String(m.fixes), 'Open'],
+          onclick: function () { openMap(m.id, m.label); } };
+      }));
+      var box = $('adm-maps'); box.innerHTML = '';
+      if (!(d.maps || []).length) box.appendChild(el('p', 'soft', 'No maps yet.')); else box.appendChild(t);
+      (d.maps || []).forEach(function (m) {
+        var r = el('div', 'row-btns');
+        var rb = el('button', 'btn btn-ghost', 'Build “' + m.label + '” again'); rb.type = 'button';
+        rb.addEventListener('click', function () { post('/api/admin/maps/rebuild', { id: m.id }).then(loadMaps); });
+        var rm = el('button', 'btn btn-ghost', 'Remove'); rm.type = 'button';
+        rm.addEventListener('click', function () { if (confirm('Remove “' + m.label + '”? TVs go back to working channels out themselves.')) post('/api/admin/maps/remove', { id: m.id }).then(loadMaps); });
+        r.appendChild(rb); r.appendChild(rm); box.appendChild(r);
+      });
+      var sel = $('adm-map-from'); sel.innerHTML = '';
+      (d.mine || []).forEach(function (p) { var o = el('option', null, p.name + ' · ' + p.cats + ' categories' + (p.map_id ? ' (has a map)' : '')); o.value = p.id; sel.appendChild(o); });
+    });
+  }
+  $('adm-map-make').addEventListener('click', function () {
+    var id = $('adm-map-from').value; if (!id) return;
+    post('/api/admin/maps/create', { playlistId: id, label: $('adm-map-label').value }).then(function (r) {
+      $('adm-map-msg').textContent = r._ok ? 'Made. One of your TVs builds it at its next check-in (about a minute while the app is open).' : (r.error || 'That didn\'t work.');
+      loadMaps();
+    });
+  });
+  function openMap(id, label) {
+    mapOpen = id; $('adm-map-view').hidden = false; $('adm-map-title').textContent = label;
+    showMap('');
+  }
+  function showMap(q) {
+    get('/api/admin/maps/view?id=' + encodeURIComponent(mapOpen) + '&q=' + encodeURIComponent(q)).then(function (d) {
+      var c = $('adm-map-cats'); c.innerHTML = '';
+      if (!d.built) { c.appendChild(el('p', 'soft', 'Not built yet.')); return; }
+      mapCats = (d.categories || []).map(function (x) { return x.name; });
+      (d.categories || []).forEach(function (x) { c.appendChild(el('span', 'chip', x.name + ' ' + x.count)); });
+      var t = $('adm-map-chs'); t.innerHTML = '';
+      if (!q) return;
+      var tr = el('tr'); ['Channel', 'From', 'Category', ''].forEach(function (h) { tr.appendChild(el('th', null, h)); }); t.appendChild(tr);
+      (d.channels || []).forEach(function (ch) {
+        var row = el('tr');
+        row.appendChild(el('td', null, ch.name + (ch.sameAs ? ' (a copy)' : '')));
+        row.appendChild(el('td', 'soft', ch.from));
+        var td = el('td'); var s = el('select'); s.setAttribute('aria-label', 'Category for ' + ch.name);
+        mapCats.forEach(function (n) { var o = el('option', null, n); o.value = n; if (n === ch.category) o.selected = true; s.appendChild(o); });
+        var nw = el('option', null, 'New category…'); nw.value = '\u0000new'; s.appendChild(nw);
+        s.addEventListener('change', function () {
+          var v = s.value;
+          if (v === '\u0000new') { v = (prompt('New category name') || '').trim(); if (!v) { s.value = ch.category; return; } }
+          post('/api/admin/maps/fix', { id: mapOpen, ch: ch.id, category: v }).then(function () { showMap(q); });
+        });
+        td.appendChild(s); row.appendChild(td);
+        var fx = el('td');
+        if (ch.fixed) { var u = el('button', 'btn btn-ghost', 'Undo fix'); u.type = 'button'; u.addEventListener('click', function () { post('/api/admin/maps/fix', { id: mapOpen, ch: ch.id, category: null }).then(function () { showMap(q); }); }); fx.appendChild(u); }
+        row.appendChild(fx); t.appendChild(row);
+      });
+      if (!(d.channels || []).length) { var e = el('tr'); var x = el('td', 'soft', 'No channels match.'); x.colSpan = 4; e.appendChild(x); t.appendChild(e); }
+    });
+  }
+  var mapQTimer = null;
+  $('adm-map-q').addEventListener('input', function () { clearTimeout(mapQTimer); var q = this.value.trim(); mapQTimer = setTimeout(function () { if (q.length >= 2 || !q) showMap(q); }, 300); });
+
   // ---------------------------------------------------------------- beta channel
   function loadBeta() {
     get('/api/admin/beta').then(function (b) {

@@ -19,6 +19,7 @@
       <button type="button" role="tab" data-tab="audit">Audit log</button>
       <button type="button" role="tab" data-tab="news">Launch news</button>
       <button type="button" role="tab" data-tab="beta">Beta</button>
+      <button type="button" role="tab" data-tab="maps">Channel maps</button>
     </nav>
 
     <section data-panel="dash">
@@ -57,6 +58,26 @@
       <div class="setup-card"><table class="adm-table" id="adm-audit"></table></div>
     </section>
 
+    <section data-panel="maps" hidden>
+      <div class="mg-card">
+        <h2>Channel maps</h2>
+        <p class="soft">When many accounts have the same playlist, its channels and categories are worked out once here instead of on every TV. A map is made from one of your playlists; every account playlist with the same categories uses it. One of your TVs builds it (with the same rules it uses for itself) at its next check-in; your fixes below are kept when it's built again. Only names, ids and categories are used, never logins.</p>
+        <div id="adm-maps"></div>
+        <div class="row-btns" style="margin-top:14px">
+          <select id="adm-map-from" aria-label="Playlist to make a map from"></select>
+          <input id="adm-map-label" type="text" placeholder="Name (shown only here)" aria-label="Map name">
+          <button id="adm-map-make" class="btn btn-primary" type="button">Make a shared map</button>
+        </div>
+        <p id="adm-map-msg" class="form-msg" role="status"></p>
+      </div>
+      <div class="mg-card" id="adm-map-view" hidden>
+        <h2 id="adm-map-title">Map</h2>
+        <p class="soft">Categories, with how many channels each has. Search a channel to see where it goes and move it.</p>
+        <div id="adm-map-cats" class="chip-row"></div>
+        <div class="row-btns" style="margin-top:12px"><input id="adm-map-q" type="search" placeholder="Search channels (2+ letters)" aria-label="Search channels"></div>
+        <table id="adm-map-chs" class="adm-table"></table>
+      </div>
+    </section>
     <section data-panel="beta" hidden>
       <div class="setup-card">
         <h2>Beta build</h2>

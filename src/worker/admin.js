@@ -8,6 +8,7 @@
 // An admin can't suspend, delete or sign out their own account here (use the Account page for your own).
 
 import { json, body, randomToken, sendSignInLink } from './auth.js';
+import { handleMapsAdmin } from './maps.js';
 import { backupsFor } from './devices.js';
 import { adminLicense, licenseFor, licensesByUser, endingSoon } from './licenses.js';
 import { adminReseller, adminLinesFor, handleResellerAdmin, adminPackages, hostsFor, configured as resellerOn } from './reseller.js';
@@ -243,6 +244,8 @@ export async function handleAdminApi(request, env, url, user) {
   if (user.role !== 'admin') return json({ error: 'Not allowed.' }, 403);
   if (user.session_method !== 'passkey') return json({ error: 'Sign in with your passkey to use the admin view.', needPasskey: true }, 403);
   const p = url.pathname;
+  // Nov 29, 2026: shared channel maps.
+  if (p.startsWith('/api/admin/maps')) { const r = await handleMapsAdmin(request, env, url, user, audit); if (r) return r; }
   if (request.method === 'GET') {
     switch (p) {
       case '/api/admin/stats': return stats(env);
