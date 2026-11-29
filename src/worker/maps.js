@@ -79,10 +79,17 @@ async function tvMapBuild(request, env, d) {
   const m = await env.DB.prepare(`SELECT m.id FROM channel_maps m JOIN account_playlists a ON a.id = m.source
     WHERE m.id = ?1 AND a.user_id = ?2 AND (m.want_build = 1 OR m.version = 0)`).bind(id, d.user_id).first();
   if (!m) return json({ error: 'This TV isn\'t asked to build that map.' }, 403);
+  // A build that failed on the TV: kept for the admin page.
+  if (b?.error) {
+    const name = (await env.DB.prepare('SELECT name, app_version FROM devices WHERE id = ?1').bind(d.id).first()) || {};
+    await env.DB.prepare('UPDATE channel_maps SET build_error = ?1 WHERE id = ?2')
+      .bind(clip(`${new Date().toISOString()} · ${name.name || 'a TV'} (${name.app_version || '?'}): ${String(b.error)}`, 400), id).run();
+    return json({ ok: true });
+  }
   const map = b?.map;
   if (!map || !Array.isArray(map.cats) || typeof map.ch !== 'object') return json({ error: 'Not a map.' }, 400);
   const now = Date.now();
-  await env.DB.prepare('UPDATE channel_maps SET data = ?1, version = version + 1, built_at = ?2, built_by = ?3, want_build = 0, updated_at = ?2 WHERE id = ?4')
+  await env.DB.prepare('UPDATE channel_maps SET data = ?1, version = version + 1, built_at = ?2, built_by = ?3, want_build = 0, build_error = NULL, updated_at = ?2 WHERE id = ?4')
     .bind(JSON.stringify({ cats: map.cats.slice(0, 500).map((c) => clip(String(c), 80)), ch: map.ch }), now, d.id, id).run();
   return json({ ok: true });
 }
@@ -96,7 +103,7 @@ export async function handleMapsTv(request, env, url, d) {
 
 // ---------------------------------------------------------------- admin
 async function adminMaps(env, user) {
-  const maps = (await env.DB.prepare(`SELECT m.id, m.label, m.version, m.built_at, m.want_build, m.source, m.overrides, m.updated_at,
+  const maps = (await env.DB.prepare(`SELECT m.id, m.label, m.version, m.built_at, m.want_build, m.source, m.overrides, m.updated_at, m.build_error,
       length(m.data) AS size, (SELECT count(*) FROM playlist_catalogs c WHERE c.map_id = m.id) AS used,
       (SELECT count(DISTINCT c.user_id) FROM playlist_catalogs c WHERE c.map_id = m.id) AS accounts
     FROM channel_maps m ORDER BY m.created_at`).all()).results

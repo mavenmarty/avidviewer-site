@@ -401,7 +401,7 @@
       var t = el('table', 'adm-table');
       table(t, ['Map', 'Built', 'Used by', 'Fixes', ''], (d.maps || []).map(function (m) {
         return { cells: [m.label + (m.size ? ' · ' + Math.round(m.size / 1024) + ' KB' : ''),
-          m.version ? 'v' + m.version + ', ' + when(m.built_at) + (m.want_build ? ' (rebuild asked)' : '') : 'Waiting for one of your TVs',
+          (m.version ? 'v' + m.version + ', ' + when(m.built_at) + (m.want_build ? ' (rebuild asked)' : '') : 'Waiting for a TV with the playlist (1.32.0 beta 6+)') + (m.build_error ? ' · last try failed: ' + m.build_error : ''),
           m.used + ' playlist' + (m.used === 1 ? '' : 's') + ' in ' + m.accounts + ' account' + (m.accounts === 1 ? '' : 's'), String(m.fixes), 'Open'],
           onclick: function () { openMap(m.id, m.label); } };
       }));
