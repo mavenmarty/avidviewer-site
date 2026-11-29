@@ -107,7 +107,7 @@ async function adminMaps(env, user) {
       length(m.data) AS size, (SELECT count(*) FROM playlist_catalogs c WHERE c.map_id = m.id) AS used,
       (SELECT count(DISTINCT c.user_id) FROM playlist_catalogs c WHERE c.map_id = m.id) AS accounts
     FROM channel_maps m ORDER BY m.created_at`).all()).results
-    .map((m) => { let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {} return { ...m, overrides: undefined, fixes: Object.keys(o.cat || {}).length }; });
+    .map((m) => { let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {} return { ...m, overrides: undefined, fixes: ['cat', 'join', 'split', 'rename'].reduce((n, k) => n + Object.keys(o[k] || {}).length, 0) + (o.order ? 1 : 0) }; });
   // Account playlists with a catalog (live channels), to make a map from: biggest first.
   const mine = (await env.DB.prepare(`SELECT a.id, a.name, u.email, c.map_id, json_array_length(c.data, '$.live') AS cats
     FROM account_playlists a JOIN playlist_catalogs c ON c.playlist_id = a.id JOIN users u ON u.id = a.user_id
@@ -151,43 +151,167 @@ async function adminMapRemove(request, env, user, audit) {
   return json({ ok: true });
 }
 
-/** A map's categories and, for a search, its channels (names from the playlist the map was made from). */
+// ---------------------------------------------------------------- the map with the admin's fixes (Nov 29, 2026)
+// Overrides: {cat: {id: category}, join: {id: id it joins}, split: {id: true}, rename: {old: new}, order: [categories]}.
+// The TV applies the same rules (OneLive.ChannelMap); keep the two alike.
+
+/** A map's channels as the guide shows them: for each channel id, the id it's shown as and its category. */
+function effective(map, o) {
+  const join = o.join || {}, split = o.split || {}, cat = o.cat || {}, rename = o.rename || {};
+  const base = (id) => { const v = map.ch[id]; return v == null ? null : Array.isArray(v) ? map.cats[v[0]] : map.cats[v]; };
+  const built = (id) => (Array.isArray(map.ch[id]) ? map.ch[id][1] : id);
+  const shown = (id) => {
+    for (let i = 0, x = id; i < 8; i++) {
+      if (split[x]) return x;
+      if (join[x]) { x = join[x]; continue; }
+      const b = built(x);
+      if (b === x || split[x]) return x;
+      x = b;
+    }
+    return id;
+  };
+  const catOf = (id) => {
+    const sid = shown(id);
+    const c = cat[sid] ?? cat[id] ?? base(sid) ?? base(id);
+    return c == null ? null : (rename[c] ?? c);
+  };
+  return { shown, catOf };
+}
+
+/** The categories in the guide's order: the admin's order first, then the rest as built. */
+function orderedCats(names, o) {
+  const order = (o.order || []).filter((c) => names.includes(c));
+  return order.concat(names.filter((c) => !order.includes(c)));
+}
+
+async function namesFor(env, source, ids) {
+  if (!ids.length || !source) return {};
+  const rows = (await env.DB.prepare(`SELECT json_extract(ch.value, '$[0]') AS id, json_extract(ch.value, '$[1]') AS name, json_extract(g.value, '$.n') AS grp
+    FROM playlist_catalogs c, json_each(c.data, '$.live') g, json_each(g.value, '$.ch') ch
+    WHERE c.playlist_id = ?1 AND json_extract(ch.value, '$[0]') IN (SELECT value FROM json_each(?2))`).bind(source, JSON.stringify(ids.slice(0, 2000))).all()).results;
+  const out = {}; for (const r of rows) out[r.id] = { name: r.name, from: r.grp }; return out;
+}
+
+/**
+ * A map's categories (with counts, in the guide's order) and channels: a search ([q]) or a category ([cat]). Each
+ * channel says what it's shown as and its copies, and which fixes it has.
+ */
 async function adminMapView(env, url) {
   const id = clip(url.searchParams.get('id'), 40);
   const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 60);
+  const inCat = url.searchParams.get('cat');
   const m = await env.DB.prepare('SELECT id, label, source, data, overrides FROM channel_maps WHERE id = ?1').bind(id).first();
   if (!m) return json({ error: 'No such map.' }, 404);
   let map = null, o = {};
   try { map = m.data ? JSON.parse(m.data) : null; } catch {}
   try { o = JSON.parse(m.overrides || '{}'); } catch {}
-  const fixes = o.cat || {};
   if (!map) return json({ id, label: m.label, built: false, categories: [], channels: [] });
-  const catOf = (chId) => fixes[chId] ?? (Array.isArray(map.ch[chId]) ? map.cats[map.ch[chId][0]] : map.cats[map.ch[chId]]);
-  const counts = {};
-  for (const k of Object.keys(map.ch)) { const c = catOf(k); if (c != null) counts[c] = (counts[c] || 0) + 1; }
-  let channels = [];
-  if (q.length >= 2 && m.source) {
-    // Names come from the source catalog, searched by the database.
-    channels = (await env.DB.prepare(`SELECT json_extract(ch.value, '$[0]') AS id, json_extract(ch.value, '$[1]') AS name, json_extract(g.value, '$.n') AS grp
-      FROM playlist_catalogs c, json_each(c.data, '$.live') g, json_each(g.value, '$.ch') ch
-      WHERE c.playlist_id = ?1 AND lower(json_extract(ch.value, '$[1]')) LIKE ?2 LIMIT 100`).bind(m.source, '%' + q + '%').all()).results
-      .map((r) => ({ id: r.id, name: r.name, from: r.grp, category: catOf(r.id) ?? null, fixed: r.id in fixes,
-        sameAs: Array.isArray(map.ch[r.id]) ? map.ch[r.id][1] : null }));
+  const { shown, catOf } = effective(map, o);
+  const counts = {}, copies = {};
+  for (const k of Object.keys(map.ch)) {
+    const s = shown(k);
+    if (s === k) { const c = catOf(k); if (c != null) counts[c] = (counts[c] || 0) + 1; }
+    else (copies[s] = copies[s] || []).push(k);
   }
-  return json({ id, label: m.label, built: true, categories: map.cats.concat(Object.values(fixes)).filter((c, i, a) => a.indexOf(c) === i).map((c) => ({ name: c, count: counts[c] || 0 })), channels });
+  let ids = [];
+  if (q.length >= 2 && m.source) {
+    ids = (await env.DB.prepare(`SELECT json_extract(ch.value, '$[0]') AS id FROM playlist_catalogs c, json_each(c.data, '$.live') g, json_each(g.value, '$.ch') ch
+      WHERE c.playlist_id = ?1 AND lower(json_extract(ch.value, '$[1]')) LIKE ?2 LIMIT 100`).bind(m.source, '%' + q + '%').all()).results.map((r) => r.id);
+  } else if (inCat != null) {
+    ids = Object.keys(map.ch).filter((k) => shown(k) === k && catOf(k) === inCat).slice(0, 500);
+  }
+  const want = new Set(ids);
+  for (const k of ids) { want.add(shown(k)); (copies[shown(k)] || []).forEach((c) => want.add(c)); }
+  const names = await namesFor(env, m.source, [...want]);
+  const nm = (k) => names[k]?.name || k;
+  const channels = ids.map((k) => {
+    const s = shown(k);
+    return {
+      id: k, name: nm(k), from: names[k]?.from || '', category: catOf(k), shownId: s, shownName: s === k ? null : nm(s),
+      copies: (copies[k] || []).map((c) => ({ id: c, name: nm(c), from: names[c]?.from || '', split: Boolean(o.split?.[c]), joined: Boolean(o.join?.[c]) })),
+      fixes: { cat: Boolean(o.cat?.[k] ?? o.cat?.[s]), join: Boolean(o.join?.[k]), split: Boolean(o.split?.[k]) },
+      inMap: k in map.ch,
+    };
+  });
+  const allCats = [...new Set(Object.keys(counts).concat(Object.values(o.cat || {}).map((c) => o.rename?.[c] ?? c)))];
+  const categories = orderedCats(allCats, o).map((c) => ({ name: c, count: counts[c] || 0, renamedFrom: Object.keys(o.rename || {}).filter((k) => o.rename[k] === c) }));
+  return json({ id, label: m.label, built: true, categories, channels });
+}
+
+/** Changes the admin's fixes of map [id] with [f] (overrides object) and saves them; TVs take them at their next check-in. */
+async function changeFixes(env, id, f) {
+  const m = await env.DB.prepare('SELECT overrides FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m) return false;
+  let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {}
+  f(o);
+  for (const k of ['cat', 'join', 'split', 'rename']) if (o[k] && !Object.keys(o[k]).length) delete o[k];
+  if (o.order && !o.order.length) delete o.order;
+  await env.DB.prepare('UPDATE channel_maps SET overrides = ?1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(o), Date.now(), id).run();
+  return true;
 }
 
 async function adminMapFix(request, env, user, audit) {
   const b = await body(request);
   const id = clip(b?.id, 40), ch = clip(b?.ch, 120);
   const cat = b?.category == null ? null : clip(String(b.category).trim(), 80);
-  const m = await env.DB.prepare('SELECT overrides FROM channel_maps WHERE id = ?1').bind(id).first();
-  if (!m || !ch) return json({ error: 'No such map.' }, 404);
-  let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {}
-  o.cat = o.cat || {};
-  if (cat) o.cat[ch] = cat; else delete o.cat[ch];
-  await env.DB.prepare('UPDATE channel_maps SET overrides = ?1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(o), Date.now(), id).run();
+  if (!ch || !(await changeFixes(env, id, (o) => { o.cat = o.cat || {}; if (cat) o.cat[ch] = cat; else delete o.cat[ch]; }))) return json({ error: 'No such map.' }, 404);
   await audit(env, user, 'map.fix', null, `${ch} → ${cat || '(as built)'}`);
+  return json({ ok: true });
+}
+
+/** Joins channel [ch] (and its copies) into [into], or undoes a join ([into] null). */
+async function adminMapJoin(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40), ch = clip(b?.ch, 120), into = b?.into == null ? null : clip(b.into, 120);
+  if (!ch || ch === into) return json({ error: 'Choose two different channels.' }, 400);
+  const ok = await changeFixes(env, id, (o) => {
+    o.join = o.join || {}; o.split = o.split || {};
+    if (into) { o.join[ch] = into; delete o.split[ch]; } else delete o.join[ch];
+  });
+  if (!ok) return json({ error: 'No such map.' }, 404);
+  await audit(env, user, 'map.join', null, into ? `${ch} → ${into}` : `${ch} (undone)`);
+  return json({ ok: true });
+}
+
+/** Makes copy [ch] its own channel again, or undoes that ([on] false). */
+async function adminMapSplit(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40), ch = clip(b?.ch, 120), on = b?.on !== false;
+  const ok = ch && await changeFixes(env, id, (o) => {
+    o.split = o.split || {}; o.join = o.join || {};
+    if (on) { o.split[ch] = true; delete o.join[ch]; } else delete o.split[ch];
+  });
+  if (!ok) return json({ error: 'No such map.' }, 404);
+  await audit(env, user, 'map.split', null, on ? ch : `${ch} (undone)`);
+  return json({ ok: true });
+}
+
+/** Renames a category ([to] empty: back to its built name) or moves it ([move]: top, up, down, bottom). */
+async function adminMapCategory(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40), name = clip(String(b?.name || ''), 80);
+  const to = b?.to == null ? undefined : clip(String(b.to).trim(), 80);
+  const move = ['top', 'up', 'down', 'bottom'].includes(b?.move) ? b.move : null;
+  const all = Array.isArray(b?.all) ? b.all.map((x) => clip(String(x), 80)).slice(0, 300) : [];
+  if (!name) return json({ error: 'Choose a category.' }, 400);
+  const ok = await changeFixes(env, id, (o) => {
+    if (to !== undefined) {
+      o.rename = o.rename || {};
+      const orig = Object.keys(o.rename).find((k) => o.rename[k] === name) || name;
+      if (!to || to === orig) delete o.rename[orig]; else o.rename[orig] = to;
+      if (o.order) o.order = o.order.map((c) => (c === name ? (to || orig) : c));
+    }
+    if (move) {
+      const list = orderedCats(all.length ? all : (o.order || []), o).filter((c, i, a) => a.indexOf(c) === i);
+      const i = list.indexOf(name); if (i < 0) return;
+      list.splice(i, 1);
+      const j = move === 'top' ? 0 : move === 'bottom' ? list.length : move === 'up' ? Math.max(0, i - 1) : Math.min(list.length, i + 1);
+      list.splice(j, 0, name);
+      o.order = list;
+    }
+  });
+  if (!ok) return json({ error: 'No such map.' }, 404);
+  await audit(env, user, 'map.category', null, to !== undefined ? `${name} → ${to || '(as built)'}` : `${name} ${move}`);
   return json({ ok: true });
 }
 
@@ -204,6 +328,9 @@ export async function handleMapsAdmin(request, env, url, user, audit) {
     case '/api/admin/maps/rebuild': return adminMapRebuild(request, env, user, audit);
     case '/api/admin/maps/remove': return adminMapRemove(request, env, user, audit);
     case '/api/admin/maps/fix': return adminMapFix(request, env, user, audit);
+    case '/api/admin/maps/join': return adminMapJoin(request, env, user, audit);
+    case '/api/admin/maps/split': return adminMapSplit(request, env, user, audit);
+    case '/api/admin/maps/category': return adminMapCategory(request, env, user, audit);
   }
   return null;
 }

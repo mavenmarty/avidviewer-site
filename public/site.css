@@ -707,3 +707,20 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .mg-order-row .soft{flex:1}
 .mg-order-n{display:inline-flex;width:24px;height:24px;border-radius:12px;align-items:center;justify-content:center;background:#3A322B;font-weight:700;font-size:13px}
 .mg-order-row:first-child .mg-order-n{background:#E9A23B;color:#1A1208}
+
+/* Admin › Channel maps view (Nov 29, 2026) */
+.adm-map-grid { display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 24px; align-items: start; margin-top: 8px; }
+@media (max-width: 860px) { .adm-map-grid { grid-template-columns: 1fr; } }
+.adm-map-grid h3 { margin: 0 0 8px; font-size: 16px; }
+.adm-map-cats { list-style: none; margin: 0; padding: 0; max-height: 70vh; overflow: auto; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; }
+.adm-map-cat { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid rgba(255,255,255,.06); font-size: 14px; }
+.adm-map-cat:last-child { border-bottom: 0; }
+.adm-map-cat.on { background: rgba(240,166,60,.14); }
+.adm-map-cat .linkish { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; text-align: left; flex: 1 1 140px; }
+.adm-map-cat .linkish:hover, .adm-map-cat.on .linkish { color: #f0a63c; }
+.adm-map-tools { display: inline-flex; gap: 2px; opacity: .55; }
+.adm-map-cat:hover .adm-map-tools, .adm-map-cat:focus-within .adm-map-tools { opacity: 1; }
+.btn.btn-small { padding: 3px 9px; font-size: 13px; min-height: 0; border-radius: 7px; line-height: 1.4; }
+.adm-map-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+#adm-map-q { width: 100%; padding: 9px 12px; border-radius: 8px; font-size: 15px; }
+#adm-map-chs td { vertical-align: top; }

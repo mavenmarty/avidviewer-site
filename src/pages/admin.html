@@ -72,10 +72,19 @@
       </div>
       <div class="mg-card" id="adm-map-view" hidden>
         <h2 id="adm-map-title">Map</h2>
-        <p class="soft">Categories, with how many channels each has. Search a channel to see where it goes and move it.</p>
-        <div id="adm-map-cats" class="chip-row"></div>
-        <div class="row-btns" style="margin-top:12px"><input id="adm-map-q" type="search" placeholder="Search channels (2+ letters)" aria-label="Search channels"></div>
-        <table id="adm-map-chs" class="adm-table"></table>
+        <p class="soft">The guide's categories in their order. Choose one to see its channels, or search. Changes reach every TV with this playlist at its next check-in (about a minute while the app is open); building the map again keeps them.</p>
+        <div class="adm-map-grid">
+          <div>
+            <h3>Categories</h3>
+            <ol id="adm-map-cats" class="adm-map-cats"></ol>
+          </div>
+          <div>
+            <div class="row-btns"><input id="adm-map-q" type="search" placeholder="Search channels (2+ letters)" aria-label="Search channels"></div>
+            <p id="adm-map-where" class="soft"></p>
+            <p id="adm-map-joining" class="form-msg" role="status" hidden></p>
+            <table id="adm-map-chs" class="adm-table"></table>
+          </div>
+        </div>
       </div>
     </section>
     <section data-panel="beta" hidden>

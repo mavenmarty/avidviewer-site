@@ -21,6 +21,7 @@
     rows.forEach(function (r) { var row = el('tr'); r.cells.forEach(function (c) { row.appendChild(el('td', null, c)); }); if (r.onclick) { row.tabIndex = 0; row.addEventListener('click', r.onclick); row.addEventListener('keydown', function (e) { if (e.key === 'Enter') r.onclick(); }); } t.appendChild(row); });
   }
   var ACTIONS = {
+    'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
     'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
@@ -426,41 +427,86 @@
       loadMaps();
     });
   });
+  // The map view: categories (rename, order) and channels (move, join, split). Nov 29, 2026.
+  var mapView = { q: '', cat: null, joining: null, cats: [] };
   function openMap(id, label) {
     mapOpen = id; $('adm-map-view').hidden = false; $('adm-map-title').textContent = label;
-    showMap('');
+    mapView = { q: '', cat: null, joining: null, cats: [] }; $('adm-map-q').value = '';
+    showMap();
+    $('adm-map-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
-  function showMap(q) {
-    get('/api/admin/maps/view?id=' + encodeURIComponent(mapOpen) + '&q=' + encodeURIComponent(q)).then(function (d) {
+  function mapPost(path, data) {
+    data.id = mapOpen;
+    return post(path, data).then(function (r) { if (!r._ok) alert(r.error || 'That didn\'t work.'); showMap(); loadMaps(); });
+  }
+  function mapBtn(text, onClick, cls) { var b = el('button', 'btn ' + (cls || 'btn-ghost') + ' btn-small', text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
+  function showMap() {
+    var qs = '?id=' + encodeURIComponent(mapOpen) + (mapView.q ? '&q=' + encodeURIComponent(mapView.q) : mapView.cat != null ? '&cat=' + encodeURIComponent(mapView.cat) : '');
+    get('/api/admin/maps/view' + qs).then(function (d) {
       var c = $('adm-map-cats'); c.innerHTML = '';
-      if (!d.built) { c.appendChild(el('p', 'soft', 'Not built yet.')); return; }
-      mapCats = (d.categories || []).map(function (x) { return x.name; });
-      (d.categories || []).forEach(function (x) { c.appendChild(el('span', 'chip', x.name + ' ' + x.count)); });
+      if (!d.built) { c.appendChild(el('li', 'soft', 'Not built yet.')); return; }
+      mapView.cats = (d.categories || []).map(function (x) { return x.name; });
+      mapCats = mapView.cats;
+      (d.categories || []).forEach(function (x) {
+        var li = el('li', 'adm-map-cat' + (x.name === mapView.cat ? ' on' : ''));
+        var open = el('button', 'linkish', x.name + (x.renamedFrom.length ? ' (was ' + x.renamedFrom.join(', ') + ')' : ''));
+        open.type = 'button'; open.addEventListener('click', function () { mapView.cat = x.name; mapView.q = ''; $('adm-map-q').value = ''; showMap(); });
+        li.appendChild(open); li.appendChild(el('span', 'soft', ' ' + x.count));
+        var tools = el('span', 'adm-map-tools');
+        [['⤒', 'top', 'To the top'], ['▲', 'up', 'Up'], ['▼', 'down', 'Down'], ['⤓', 'bottom', 'To the bottom']].forEach(function (m) {
+          var b = mapBtn(m[0], function () { mapPost('/api/admin/maps/category', { name: x.name, move: m[1], all: mapView.cats }); }); b.title = m[2]; b.setAttribute('aria-label', m[2] + ': ' + x.name); tools.appendChild(b);
+        });
+        var rn = mapBtn('Rename', function () {
+          var to = prompt('New name for “' + x.name + '” (empty: its built name)', x.name); if (to === null) return;
+          mapPost('/api/admin/maps/category', { name: x.name, to: to.trim() });
+        }); rn.setAttribute('aria-label', 'Rename ' + x.name); tools.appendChild(rn);
+        li.appendChild(tools); c.appendChild(li);
+      });
+      $('adm-map-where').textContent = mapView.q ? 'Channels matching “' + mapView.q + '”' : mapView.cat != null ? 'Channels in ' + mapView.cat + ' (first 500)' : 'Choose a category or search.';
+      var j = $('adm-map-joining');
+      if (mapView.joining) { j.hidden = false; j.textContent = 'Joining “' + mapView.joining.name + '”: find the channel it is, then press “Join here”. '; j.appendChild(mapBtn('Cancel', function () { mapView.joining = null; showMap(); })); }
+      else j.hidden = true;
       var t = $('adm-map-chs'); t.innerHTML = '';
-      if (!q) return;
+      if (!mapView.q && mapView.cat == null) return;
       var tr = el('tr'); ['Channel', 'From', 'Category', ''].forEach(function (h) { tr.appendChild(el('th', null, h)); }); t.appendChild(tr);
       (d.channels || []).forEach(function (ch) {
         var row = el('tr');
-        row.appendChild(el('td', null, ch.name + (ch.sameAs ? ' (a copy)' : '')));
+        var name = el('td'); name.appendChild(el('div', null, ch.name));
+        if (ch.shownName) name.appendChild(el('div', 'soft', 'A copy of ' + ch.shownName));
+        if (ch.copies.length) name.appendChild(el('div', 'soft', ch.copies.length + ' cop' + (ch.copies.length === 1 ? 'y' : 'ies') + ': ' + ch.copies.map(function (x) { return x.name + (x.from ? ' (' + x.from + ')' : ''); }).join(' · ')));
+        if (!ch.inMap) name.appendChild(el('div', 'soft', 'Not in the map (an event slot or a newer channel): placed by the rules on the TV'));
+        row.appendChild(name);
         row.appendChild(el('td', 'soft', ch.from));
-        var td = el('td'); var s = el('select'); s.setAttribute('aria-label', 'Category for ' + ch.name);
-        mapCats.forEach(function (n) { var o = el('option', null, n); o.value = n; if (n === ch.category) o.selected = true; s.appendChild(o); });
-        var nw = el('option', null, 'New category…'); nw.value = '\u0000new'; s.appendChild(nw);
-        s.addEventListener('change', function () {
-          var v = s.value;
-          if (v === '\u0000new') { v = (prompt('New category name') || '').trim(); if (!v) { s.value = ch.category; return; } }
-          post('/api/admin/maps/fix', { id: mapOpen, ch: ch.id, category: v }).then(function () { showMap(q); });
-        });
-        td.appendChild(s); row.appendChild(td);
-        var fx = el('td');
-        if (ch.fixed) { var u = el('button', 'btn btn-ghost', 'Undo fix'); u.type = 'button'; u.addEventListener('click', function () { post('/api/admin/maps/fix', { id: mapOpen, ch: ch.id, category: null }).then(function () { showMap(q); }); }); fx.appendChild(u); }
-        row.appendChild(fx); t.appendChild(row);
+        var td = el('td');
+        if (ch.inMap) {
+          var s = el('select'); s.setAttribute('aria-label', 'Category for ' + ch.name);
+          mapCats.forEach(function (n) { var o = el('option', null, n); o.value = n; if (n === ch.category) o.selected = true; s.appendChild(o); });
+          var nw = el('option', null, 'New category…'); nw.value = '\u0000new'; s.appendChild(nw);
+          s.addEventListener('change', function () {
+            var v = s.value;
+            if (v === '\u0000new') { v = (prompt('New category name') || '').trim(); if (!v) { s.value = ch.category; return; } }
+            mapPost('/api/admin/maps/fix', { ch: ch.shownId, category: v });
+          });
+          td.appendChild(s);
+        }
+        row.appendChild(td);
+        var actTd = el('td'); var act = el('div', 'adm-map-acts'); actTd.appendChild(act);
+        if (ch.inMap) {
+          if (mapView.joining && mapView.joining.id !== ch.id) act.appendChild(mapBtn('Join here', function () { var from = mapView.joining.id; mapView.joining = null; mapPost('/api/admin/maps/join', { ch: from, into: ch.shownId }); }, 'btn-primary'));
+          else if (!mapView.joining) act.appendChild(mapBtn('Join with…', function () { mapView.joining = { id: ch.shownId === ch.id ? ch.id : ch.id, name: ch.name }; $('adm-map-q').focus(); showMap(); }));
+          if (ch.shownName && !ch.fixes.join) act.appendChild(mapBtn('Split off', function () { mapPost('/api/admin/maps/split', { ch: ch.id, on: true }); }));
+          if (ch.fixes.join) act.appendChild(mapBtn('Undo join', function () { mapPost('/api/admin/maps/join', { ch: ch.id, into: null }); }));
+          if (ch.fixes.split) act.appendChild(mapBtn('Undo split', function () { mapPost('/api/admin/maps/split', { ch: ch.id, on: false }); }));
+          if (ch.fixes.cat) act.appendChild(mapBtn('Undo move', function () { mapPost('/api/admin/maps/fix', { ch: ch.shownId, category: null }); }));
+          ch.copies.forEach(function (x) { if (!x.joined) act.appendChild(mapBtn('Split off ' + x.name, function () { mapPost('/api/admin/maps/split', { ch: x.id, on: true }); })); });
+        }
+        row.appendChild(actTd); t.appendChild(row);
       });
-      if (!(d.channels || []).length) { var e = el('tr'); var x = el('td', 'soft', 'No channels match.'); x.colSpan = 4; e.appendChild(x); t.appendChild(e); }
+      if (!(d.channels || []).length) { var e = el('tr'); var x = el('td', 'soft', 'No channels.'); x.colSpan = 4; e.appendChild(x); t.appendChild(e); }
     });
   }
   var mapQTimer = null;
-  $('adm-map-q').addEventListener('input', function () { clearTimeout(mapQTimer); var q = this.value.trim(); mapQTimer = setTimeout(function () { if (q.length >= 2 || !q) showMap(q); }, 300); });
+  $('adm-map-q').addEventListener('input', function () { clearTimeout(mapQTimer); var q = this.value.trim(); mapQTimer = setTimeout(function () { if (q.length >= 2 || !q) { mapView.q = q; showMap(); } }, 300); });
 
   // ---------------------------------------------------------------- beta channel
   function loadBeta() {
