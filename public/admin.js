@@ -392,6 +392,7 @@
       }));
     });
   }
+  function mask(e) { e = String(e || ''); var at = e.indexOf('@'); return at > 2 ? e.slice(0, 2) + '•••' + e.slice(at) : e; }
   // ---------------------------------------------------------------- shared channel maps (Nov 29, 2026)
   var mapOpen = null, mapCats = [];
   function loadMaps() {
@@ -415,13 +416,13 @@
         r.appendChild(rb); r.appendChild(rm); box.appendChild(r);
       });
       var sel = $('adm-map-from'); sel.innerHTML = '';
-      (d.mine || []).forEach(function (p) { var o = el('option', null, p.name + ' · ' + p.cats + ' categories' + (p.map_id ? ' (has a map)' : '')); o.value = p.id; sel.appendChild(o); });
+      (d.mine || []).forEach(function (p) { var o = el('option', null, p.name + ' · ' + p.cats + ' categories · ' + mask(p.email) + (p.map_id ? ' (has a map)' : '')); o.value = p.id; sel.appendChild(o); });
     });
   }
   $('adm-map-make').addEventListener('click', function () {
     var id = $('adm-map-from').value; if (!id) return;
     post('/api/admin/maps/create', { playlistId: id, label: $('adm-map-label').value }).then(function (r) {
-      $('adm-map-msg').textContent = r._ok ? 'Made. One of your TVs builds it at its next check-in (about a minute while the app is open).' : (r.error || 'That didn\'t work.');
+      $('adm-map-msg').textContent = r._ok ? 'Made. A TV with that playlist (on 1.32.0 beta 6 or newer) builds it at its next check-in, about a minute while the app is open.' : (r.error || 'That didn\'t work.');
       loadMaps();
     });
   });

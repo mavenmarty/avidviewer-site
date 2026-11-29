@@ -1,9 +1,10 @@
 // Shared channel maps (Nov 29, 2026, owner: most playlists in Avid Viewer have the same catalog, so its channels and
 // categories are worked out once, not on every TV).
 //
-// A map is created in Admin › Channel maps from one of the admin's own playlists: its live category names become the
-// map's signature. Any account playlist whose catalog (sent by its TV, names and ids only, never logins) shares most of
-// those category names uses the map. One of the admin's TVs builds the map with the TV's own rules and uploads it; TVs
+// A map is created in Admin › Channel maps from a chosen account playlist: its live category names become the map's
+// signature. Any account playlist whose catalog (sent by its TV, names and ids only, never logins) shares most of
+// those category names uses the map. A TV of the account that has the chosen playlist builds the map with the TV's
+// own rules and uploads it (only that account's TVs can, and only when asked); TVs
 // then download it (GET /api/tv/maps/item) and look channels up by id instead of running the rules. The admin's fixes
 // are kept as overrides and sent with the map.
 import { json, body } from './auth.js';
@@ -52,11 +53,11 @@ async function rematchAll(env) {
   }
 }
 
-/** For /api/tv/me: the maps this account's playlists use; [build] asks an admin's TV to build one. */
-export async function mapsFor(env, d, admin) {
+/** For /api/tv/me: the maps this account's playlists use; [build] asks this TV to build one (its account has the source). */
+export async function mapsFor(env, d) {
   const rows = (await env.DB.prepare(`SELECT c.playlist_id AS pl, m.id, m.version, m.updated_at, m.want_build, m.source
     FROM playlist_catalogs c JOIN channel_maps m ON m.id = c.map_id WHERE c.user_id = ?1`).bind(d.user_id).all()).results;
-  return rows.map((r) => ({ pl: r.pl, id: r.id, v: r.version, rev: r.updated_at, build: Boolean(admin && (r.want_build || !r.version) && r.source === r.pl) }));
+  return rows.map((r) => ({ pl: r.pl, id: r.id, v: r.version, rev: r.updated_at, build: Boolean((r.want_build || !r.version) && r.source === r.pl) }));
 }
 
 async function tvMap(env, url) {
@@ -69,14 +70,15 @@ async function tvMap(env, url) {
     { headers: { 'content-type': 'application/json' } });
 }
 
-async function tvMapBuild(request, env, d, admin) {
-  if (!admin) return json({ error: 'Only an admin\'s TV builds maps.' }, 403);
+async function tvMapBuild(request, env, d) {
   const text = await request.text();
   if (text.length > MAP_MAX) return json({ error: 'Too big.' }, 413);
   let b; try { b = JSON.parse(text); } catch { return json({ error: 'Not JSON.' }, 400); }
   const id = clip(b?.id, 40);
-  const m = await env.DB.prepare('SELECT id FROM channel_maps WHERE id = ?1').bind(id).first();
-  if (!m) return json({ error: 'No such map.' }, 404);
+  // Only a TV of the account with the map's source playlist, and only when a build is asked for.
+  const m = await env.DB.prepare(`SELECT m.id FROM channel_maps m JOIN account_playlists a ON a.id = m.source
+    WHERE m.id = ?1 AND a.user_id = ?2 AND (m.want_build = 1 OR m.version = 0)`).bind(id, d.user_id).first();
+  if (!m) return json({ error: 'This TV isn\'t asked to build that map.' }, 403);
   const map = b?.map;
   if (!map || !Array.isArray(map.cats) || typeof map.ch !== 'object') return json({ error: 'Not a map.' }, 400);
   const now = Date.now();
@@ -85,10 +87,10 @@ async function tvMapBuild(request, env, d, admin) {
   return json({ ok: true });
 }
 
-/** /api/tv/maps/*, for a linked device ([admin]: the device's account is an admin). */
-export async function handleMapsTv(request, env, url, d, admin) {
+/** /api/tv/maps/*, for a linked device. */
+export async function handleMapsTv(request, env, url, d) {
   if (url.pathname === '/api/tv/maps/item' && request.method === 'GET') return tvMap(env, url);
-  if (url.pathname === '/api/tv/maps/build' && request.method === 'POST') return tvMapBuild(request, env, d, admin);
+  if (url.pathname === '/api/tv/maps/build' && request.method === 'POST') return tvMapBuild(request, env, d);
   return null;
 }
 
@@ -99,9 +101,10 @@ async function adminMaps(env, user) {
       (SELECT count(DISTINCT c.user_id) FROM playlist_catalogs c WHERE c.map_id = m.id) AS accounts
     FROM channel_maps m ORDER BY m.created_at`).all()).results
     .map((m) => { let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {} return { ...m, overrides: undefined, fixes: Object.keys(o.cat || {}).length }; });
-  // The admin's own playlists with a catalog, to make a map from.
-  const mine = (await env.DB.prepare(`SELECT a.id, a.name, c.map_id, (SELECT count(*) FROM json_each(c.data, '$.live')) AS cats
-    FROM account_playlists a JOIN playlist_catalogs c ON c.playlist_id = a.id WHERE a.user_id = ?1 AND a.removing = 0 ORDER BY a.live_rank IS NULL, a.live_rank, a.created_at`).bind(user.id).all()).results;
+  // Account playlists with a catalog (live channels), to make a map from: biggest first.
+  const mine = (await env.DB.prepare(`SELECT a.id, a.name, u.email, c.map_id, json_array_length(c.data, '$.live') AS cats
+    FROM account_playlists a JOIN playlist_catalogs c ON c.playlist_id = a.id JOIN users u ON u.id = a.user_id
+    WHERE a.removing = 0 AND json_array_length(c.data, '$.live') >= 5 ORDER BY cats DESC LIMIT 200`).all()).results;
   return json({ maps, mine });
 }
 
@@ -109,8 +112,8 @@ async function adminMapCreate(request, env, user, audit) {
   const b = await body(request);
   const pl = clip(b?.playlistId, 40);
   const label = clip(String(b?.label || '').trim(), 60) || 'Shared map';
-  const own = await env.DB.prepare('SELECT 1 FROM account_playlists WHERE id = ?1 AND user_id = ?2').bind(pl, user.id).first();
-  if (!own) return json({ error: 'Choose one of your playlists.' }, 400);
+  const own = await env.DB.prepare('SELECT 1 FROM account_playlists WHERE id = ?1 AND removing = 0').bind(pl).first();
+  if (!own) return json({ error: 'Choose a playlist.' }, 400);
   const names = await namesOf(env, pl);
   if (names.length < 5) return json({ error: 'That playlist\'s TV hasn\'t sent its channels yet.' }, 400);
   const id = 'map_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);

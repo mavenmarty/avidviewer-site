@@ -98,7 +98,7 @@ export async function currentUser(request, env) {
 }
 
 /** Admin emails come from the ADMIN_EMAILS secret (comma-separated), so no address is in the public repo. */
-export function isAdminEmail(env, email) {
+function isAdminEmail(env, email) {
   return String(env.ADMIN_EMAILS || '').toLowerCase().split(',').map((s) => s.trim()).filter(Boolean).includes(email);
 }
 
