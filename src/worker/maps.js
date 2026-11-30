@@ -175,7 +175,7 @@ function effective(map, o) {
     const c = cat[sid] ?? cat[id] ?? base(sid) ?? base(id);
     return c == null ? null : (rename[c] ?? c);
   };
-  return { shown, catOf };
+  return { shown, catOf, base, built };
 }
 
 /** The categories in the guide's order: the admin's order first, then the rest as built. */
@@ -206,36 +206,43 @@ async function adminMapView(env, url) {
   try { map = m.data ? JSON.parse(m.data) : null; } catch {}
   try { o = JSON.parse(m.overrides || '{}'); } catch {}
   if (!map) return json({ id, label: m.label, built: false, categories: [], channels: [] });
-  const { shown, catOf } = effective(map, o);
-  const counts = {}, copies = {};
+  const { shown, catOf, base, built } = effective(map, o);
+  const counts = {}, members = {};
   for (const k of Object.keys(map.ch)) {
     const s = shown(k);
+    (members[s] = members[s] || []).push(k);
     if (s === k) { const c = catOf(k); if (c != null) counts[c] = (counts[c] || 0) + 1; }
-    else (copies[s] = copies[s] || []).push(k);
   }
+  // The channels asked for: a search's matches or a category's channels; shown as the guide's channels they're part of.
   let ids = [];
   if (q.length >= 2 && m.source) {
     ids = (await env.DB.prepare(`SELECT json_extract(ch.value, '$[0]') AS id FROM playlist_catalogs c, json_each(c.data, '$.live') g, json_each(g.value, '$.ch') ch
-      WHERE c.playlist_id = ?1 AND lower(json_extract(ch.value, '$[1]')) LIKE ?2 LIMIT 100`).bind(m.source, '%' + q + '%').all()).results.map((r) => r.id);
+      WHERE c.playlist_id = ?1 AND lower(json_extract(ch.value, '$[1]')) LIKE ?2 LIMIT 150`).bind(m.source, '%' + q + '%').all()).results.map((r) => r.id);
   } else if (inCat != null) {
-    ids = Object.keys(map.ch).filter((k) => shown(k) === k && catOf(k) === inCat).slice(0, 500);
+    ids = Object.keys(map.ch).filter((k) => shown(k) === k && catOf(k) === inCat).slice(0, 400);
   }
-  const want = new Set(ids);
-  for (const k of ids) { want.add(shown(k)); (copies[shown(k)] || []).forEach((c) => want.add(c)); }
+  const heads = [], notInMap = [];
+  for (const k of ids) {
+    if (!(k in map.ch)) { notInMap.push(k); continue; }
+    const s = shown(k); if (!heads.includes(s)) heads.push(s);
+  }
+  const want = new Set(notInMap);
+  for (const h of heads) { want.add(h); (members[h] || []).forEach((x) => want.add(x)); for (const x of members[h] || []) { if (o.split?.[x]) want.add(built(x)); } }
   const names = await namesFor(env, m.source, [...want]);
   const nm = (k) => names[k]?.name || k;
-  const channels = ids.map((k) => {
-    const s = shown(k);
-    return {
-      id: k, name: nm(k), from: names[k]?.from || '', category: catOf(k), shownId: s, shownName: s === k ? null : nm(s),
-      copies: (copies[k] || []).map((c) => ({ id: c, name: nm(c), from: names[c]?.from || '', split: Boolean(o.split?.[c]), joined: Boolean(o.join?.[c]) })),
-      fixes: { cat: Boolean(o.cat?.[k] ?? o.cat?.[s]), join: Boolean(o.join?.[k]), split: Boolean(o.split?.[k]) },
-      inMap: k in map.ch,
-    };
-  });
+  const matched = new Set(ids);
+  const channels = heads.map((h) => ({
+    id: h, name: nm(h), category: catOf(h), builtCategory: base(h), moved: Boolean(o.cat?.[h]),
+    splitFrom: o.split?.[h] ? nm(built(h)) : null,
+    versions: (members[h] || [h]).sort((a, b) => (a === h ? -1 : b === h ? 1 : 0)).map((x) => ({
+      id: x, name: nm(x), from: names[x]?.from || '', builtCategory: base(x), match: matched.has(x),
+      how: x === h ? (o.split?.[x] ? 'split' : 'main') : o.join?.[x] ? 'joined' : 'rules',
+    })),
+  }));
+  const loose = notInMap.map((k) => ({ id: k, name: nm(k), from: names[k]?.from || '' }));
   const allCats = [...new Set(Object.keys(counts).concat(Object.values(o.cat || {}).map((c) => o.rename?.[c] ?? c)))];
   const categories = orderedCats(allCats, o).map((c) => ({ name: c, count: counts[c] || 0, renamedFrom: Object.keys(o.rename || {}).filter((k) => o.rename[k] === c) }));
-  return json({ id, label: m.label, built: true, categories, channels });
+  return json({ id, label: m.label, built: true, categories, channels, loose });
 }
 
 /** Changes the admin's fixes of map [id] with [f] (overrides object) and saves them; TVs take them at their next check-in. */

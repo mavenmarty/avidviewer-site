@@ -464,45 +464,61 @@
       });
       $('adm-map-where').textContent = mapView.q ? 'Channels matching “' + mapView.q + '”' : mapView.cat != null ? 'Channels in ' + mapView.cat + ' (first 500)' : 'Choose a category or search.';
       var j = $('adm-map-joining');
-      if (mapView.joining) { j.hidden = false; j.textContent = 'Joining “' + mapView.joining.name + '”: find the channel it is, then press “Join here”. '; j.appendChild(mapBtn('Cancel', function () { mapView.joining = null; showMap(); })); }
+      if (mapView.joining) { j.hidden = false; j.textContent = 'Adding a version to “' + mapView.joining.name + '”: search for it, then press “Add to ' + mapView.joining.name + '” on its card. '; j.appendChild(mapBtn('Cancel', function () { mapView.joining = null; showMap(); })); }
       else j.hidden = true;
       var t = $('adm-map-chs'); t.innerHTML = '';
       if (!mapView.q && mapView.cat == null) return;
-      var tr = el('tr'); ['Channel', 'From', 'Category', ''].forEach(function (h) { tr.appendChild(el('th', null, h)); }); t.appendChild(tr);
+      var HOW = { main: 'Main version', rules: 'Combined by the rules', joined: 'Joined by you', split: 'Split off by you' };
       (d.channels || []).forEach(function (ch) {
-        var row = el('tr');
-        var name = el('td'); name.appendChild(el('div', null, ch.name));
-        if (ch.shownName) name.appendChild(el('div', 'soft', 'A copy of ' + ch.shownName));
-        if (ch.copies.length) name.appendChild(el('div', 'soft', ch.copies.length + ' cop' + (ch.copies.length === 1 ? 'y' : 'ies') + ': ' + ch.copies.map(function (x) { return x.name + (x.from ? ' (' + x.from + ')' : ''); }).join(' · ')));
-        if (!ch.inMap) name.appendChild(el('div', 'soft', 'Not in the map (an event slot or a newer channel): placed by the rules on the TV'));
-        row.appendChild(name);
-        row.appendChild(el('td', 'soft', ch.from));
-        var td = el('td');
-        if (ch.inMap) {
-          var s = el('select'); s.setAttribute('aria-label', 'Category for ' + ch.name);
-          mapCats.forEach(function (n) { var o = el('option', null, n); o.value = n; if (n === ch.category) o.selected = true; s.appendChild(o); });
-          var nw = el('option', null, 'New category…'); nw.value = '\u0000new'; s.appendChild(nw);
-          s.addEventListener('change', function () {
-            var v = s.value;
-            if (v === '\u0000new') { v = (prompt('New category name') || '').trim(); if (!v) { s.value = ch.category; return; } }
-            mapPost('/api/admin/maps/fix', { ch: ch.shownId, category: v });
-          });
-          td.appendChild(s);
-        }
-        row.appendChild(td);
-        var actTd = el('td'); var act = el('div', 'adm-map-acts'); actTd.appendChild(act);
-        if (ch.inMap) {
-          if (mapView.joining && mapView.joining.id !== ch.id) act.appendChild(mapBtn('Join here', function () { var from = mapView.joining.id; mapView.joining = null; mapPost('/api/admin/maps/join', { ch: from, into: ch.shownId }); }, 'btn-primary'));
-          else if (!mapView.joining) act.appendChild(mapBtn('Join with…', function () { mapView.joining = { id: ch.shownId === ch.id ? ch.id : ch.id, name: ch.name }; $('adm-map-q').focus(); showMap(); }));
-          if (ch.shownName && !ch.fixes.join) act.appendChild(mapBtn('Split off', function () { mapPost('/api/admin/maps/split', { ch: ch.id, on: true }); }));
-          if (ch.fixes.join) act.appendChild(mapBtn('Undo join', function () { mapPost('/api/admin/maps/join', { ch: ch.id, into: null }); }));
-          if (ch.fixes.split) act.appendChild(mapBtn('Undo split', function () { mapPost('/api/admin/maps/split', { ch: ch.id, on: false }); }));
-          if (ch.fixes.cat) act.appendChild(mapBtn('Undo move', function () { mapPost('/api/admin/maps/fix', { ch: ch.shownId, category: null }); }));
-          ch.copies.forEach(function (x) { if (!x.joined) act.appendChild(mapBtn('Split off ' + x.name, function () { mapPost('/api/admin/maps/split', { ch: x.id, on: true }); })); });
-        }
-        row.appendChild(actTd); t.appendChild(row);
+        var card = el('div', 'adm-ch-card');
+        var head = el('div', 'adm-ch-head');
+        var title = el('div'); title.appendChild(el('strong', null, ch.name));
+        var sub = ch.versions.length > 1 ? ch.versions.length + ' versions combined' : 'One version';
+        if (ch.splitFrom) sub += ' · split off from ' + ch.splitFrom;
+        title.appendChild(el('div', 'soft', sub)); head.appendChild(title);
+        var catBox = el('div', 'adm-ch-cat');
+        var s = el('select'); s.setAttribute('aria-label', 'Category for ' + ch.name);
+        mapCats.concat(mapCats.indexOf(ch.category) < 0 && ch.category ? [ch.category] : []).forEach(function (n) { var o = el('option', null, n); o.value = n; if (n === ch.category) o.selected = true; s.appendChild(o); });
+        var nw = el('option', null, 'New category…'); nw.value = '\u0000new'; s.appendChild(nw);
+        s.addEventListener('change', function () {
+          var v = s.value;
+          if (v === '\u0000new') { v = (prompt('New category name') || '').trim(); if (!v) { s.value = ch.category; return; } }
+          mapPost('/api/admin/maps/fix', { ch: ch.id, category: v });
+        });
+        catBox.appendChild(s);
+        if (ch.moved) { catBox.appendChild(el('div', 'soft', 'Moved by you (built: ' + (ch.builtCategory || '—') + ')')); catBox.appendChild(mapBtn('Undo move', function () { mapPost('/api/admin/maps/fix', { ch: ch.id, category: null }); })); }
+        else catBox.appendChild(el('div', 'soft', 'As built'));
+        head.appendChild(catBox);
+        var acts = el('div', 'adm-map-acts');
+        if (mapView.joining && mapView.joining.id !== ch.id) acts.appendChild(mapBtn('Add to ' + mapView.joining.name, function () { var into = mapView.joining.id; mapView.joining = null; mapPost('/api/admin/maps/join', { ch: ch.id, into: into }); }, 'btn-primary'));
+        else if (!mapView.joining) acts.appendChild(mapBtn('Add a version…', function () { mapView.joining = { id: ch.id, name: ch.name }; $('adm-map-q').value = ''; $('adm-map-q').focus(); showMap(); }));
+        if (ch.splitFrom) acts.appendChild(mapBtn('Undo split', function () { mapPost('/api/admin/maps/split', { ch: ch.id, on: false }); }));
+        head.appendChild(acts);
+        card.appendChild(head);
+        var tbl = el('table', 'adm-table adm-ch-versions');
+        var tr = el('tr'); ['Version', 'In the playlist', 'Built category', 'How', ''].forEach(function (h) { tr.appendChild(el('th', null, h)); }); tbl.appendChild(tr);
+        ch.versions.forEach(function (v) {
+          var r = el('tr', v.match ? 'adm-ch-match' : null);
+          r.appendChild(el('td', null, v.name));
+          r.appendChild(el('td', 'soft', v.from));
+          r.appendChild(el('td', 'soft', v.builtCategory || '—'));
+          r.appendChild(el('td', v.how === 'joined' || v.how === 'split' ? 'adm-ch-you' : 'soft', HOW[v.how]));
+          var a = el('td');
+          if (v.how === 'joined') a.appendChild(mapBtn('Undo join', function () { mapPost('/api/admin/maps/join', { ch: v.id, into: null }); }));
+          if (v.how === 'rules') a.appendChild(mapBtn('Split off', function () { mapPost('/api/admin/maps/split', { ch: v.id, on: true }); }));
+          r.appendChild(a); tbl.appendChild(r);
+        });
+        card.appendChild(tbl);
+        t.appendChild(card);
       });
-      if (!(d.channels || []).length) { var e = el('tr'); var x = el('td', 'soft', 'No channels.'); x.colSpan = 4; e.appendChild(x); t.appendChild(e); }
+      if ((d.loose || []).length) {
+        var lc = el('div', 'adm-ch-card');
+        lc.appendChild(el('strong', null, 'Not in the map'));
+        lc.appendChild(el('div', 'soft', 'Event slots and channels added since the map was built. The TV places these with its rules; build the map again to include newer channels.'));
+        var ul = el('ul', 'soft'); d.loose.forEach(function (x) { ul.appendChild(el('li', null, x.name + (x.from ? ' · ' + x.from : ''))); }); lc.appendChild(ul);
+        t.appendChild(lc);
+      }
+      if (!(d.channels || []).length && !(d.loose || []).length) t.appendChild(el('p', 'soft', 'No channels.'));
     });
   }
   var mapQTimer = null;

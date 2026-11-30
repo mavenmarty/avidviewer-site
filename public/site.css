@@ -724,3 +724,11 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .adm-map-acts { display: flex; flex-wrap: wrap; gap: 4px; }
 #adm-map-q { width: 100%; padding: 9px 12px; border-radius: 8px; font-size: 15px; }
 #adm-map-chs td { vertical-align: top; }
+.adm-ch-card { border: 1px solid rgba(255,255,255,.1); border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+.adm-ch-head { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; justify-content: space-between; margin-bottom: 8px; }
+.adm-ch-head > div:first-child { flex: 1 1 200px; }
+.adm-ch-cat { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.adm-ch-versions { font-size: 13px; }
+.adm-ch-versions td, .adm-ch-versions th { padding: 5px 8px; }
+.adm-ch-match td:first-child { color: #f0a63c; }
+.adm-ch-you { color: #f0a63c; }
