@@ -8,6 +8,7 @@
 // then download it (GET /api/tv/maps/item) and look channels up by id instead of running the rules. The admin's fixes
 // are kept as overrides and sent with the map.
 import { json, body } from './auth.js';
+import { suggestCategory, suggestSplit, country as countryOf, clean as cleanName } from './maprules.js';
 
 function clip(v, n) { return typeof v === 'string' ? v.trim().slice(0, n) : ''; }
 
@@ -232,11 +233,11 @@ async function adminMapView(env, url) {
   const nm = (k) => names[k]?.name || k;
   const matched = new Set(ids);
   const channels = heads.map((h) => ({
-    id: h, name: nm(h), category: catOf(h), builtCategory: base(h), moved: Boolean(o.cat?.[h]),
+    id: h, name: nm(h), category: catOf(h), builtCategory: base(h), moved: Boolean(o.cat?.[h]), movedByRules: Boolean(o.auto?.cat?.includes(h)),
     splitFrom: o.split?.[h] ? nm(built(h)) : null,
     versions: (members[h] || [h]).sort((a, b) => (a === h ? -1 : b === h ? 1 : 0)).map((x) => ({
       id: x, name: nm(x), from: names[x]?.from || '', builtCategory: base(x), match: matched.has(x),
-      how: x === h ? (o.split?.[x] ? 'split' : 'main') : o.join?.[x] ? 'joined' : 'rules',
+      how: x === h ? (o.split?.[x] ? (o.auto?.split?.includes(x) ? 'autosplit' : 'split') : 'main') : o.join?.[x] ? (o.auto?.join?.includes(x) ? 'autojoin' : 'joined') : 'rules',
     })),
   }));
   const loose = notInMap.map((k) => ({ id: k, name: nm(k), from: names[k]?.from || '' }));
@@ -245,12 +246,120 @@ async function adminMapView(env, url) {
   return json({ id, label: m.label, built: true, categories, channels, loose });
 }
 
+// ---------------------------------------------------------------- suggested fixes (Nov 30, 2026)
+
+/** The fixes the learned rules suggest for map [m] (channels the admin fixed by hand are left alone). */
+async function suggestions(env, m) {
+  let map = null, o = {};
+  try { map = JSON.parse(m.data); } catch {}
+  try { o = JSON.parse(m.overrides || '{}'); } catch {}
+  if (!map || !m.source) return null;
+  const rows = (await env.DB.prepare(`SELECT json_extract(ch.value, '$[0]') AS id, json_extract(ch.value, '$[1]') AS name, json_extract(g.value, '$.n') AS grp
+    FROM playlist_catalogs c, json_each(c.data, '$.live') g, json_each(g.value, '$.ch') ch WHERE c.playlist_id = ?1`).bind(m.source).all()).results;
+  const info = {}; for (const r of rows) info[r.id] = { name: r.name || r.id, from: r.grp || '' };
+  const auto = o.auto || {};
+  const mine = (k) => (o.cat?.[k] && !auto.cat?.includes(k)) || (o.join?.[k] && !auto.join?.includes(k)) || (o.split?.[k] && !auto.split?.includes(k));
+  // Start from the admin's own fixes only (the last suggestions are worked out again).
+  const own = { ...o, cat: { ...(o.cat || {}) }, join: { ...(o.join || {}) }, split: { ...(o.split || {}) } };
+  for (const k of auto.cat || []) delete own.cat[k];
+  for (const k of auto.join || []) delete own.join[k];
+  for (const k of auto.split || []) delete own.split[k];
+  const { shown, base } = effective(map, own);
+  const split = {}, join = {}, cat = {}, why = {};
+  // Copies that look like other channels stand apart; split-off copies that are one channel go together.
+  const firstOf = {};
+  for (const k of Object.keys(map.ch)) {
+    const s = shown(k);
+    if (s === k || mine(k) || !info[k] || !info[s]) continue;
+    const r = suggestSplit(info[k], info[s]);
+    if (!r) continue;
+    const key = (countryOf(info[k].from, info[k].name) || 'US') + ':' + cleanName(info[k].name).replace(/\s/g, '');
+    if (firstOf[key] && firstOf[key] !== s) { join[k] = firstOf[key]; why[k] = r; continue; }
+    firstOf[key] = k; split[k] = true; why[k] = r;
+  }
+  const after = effective(map, { ...own, split: { ...own.split, ...split }, join: { ...own.join, ...join } });
+  for (const k of Object.keys(map.ch)) {
+    if (after.shown(k) !== k || mine(k) || !info[k]) continue;
+    const now = own.cat[k] ?? base(k);
+    const c = suggestCategory(info[k].name, info[k].from, base(k));
+    if (c && c !== now) cat[k] = c;
+  }
+  return { o, info, split, join, cat, why, base };
+}
+
+/** A preview of the suggested fixes: moves by category, and the copies that would stand apart. */
+async function adminMapSuggest(env, url) {
+  const id = clip(url.searchParams.get('id'), 40);
+  const m = await env.DB.prepare('SELECT id, source, data, overrides FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m) return json({ error: 'No such map.' }, 404);
+  const s = await suggestions(env, m);
+  if (!s) return json({ error: 'This map isn\'t built yet.' }, 400);
+  const moves = {};
+  for (const [k, c] of Object.entries(s.cat)) {
+    const from = s.o.cat?.[k] && !s.o.auto?.cat?.includes(k) ? s.o.cat[k] : s.base(k) || '—';
+    const g = (moves[from + '\u0000' + c] = moves[from + '\u0000' + c] || { from, to: c, n: 0, names: [] });
+    g.n++; if (g.names.length < 8) g.names.push(s.info[k].name);
+  }
+  const apart = {};
+  for (const k of [...Object.keys(s.split), ...Object.keys(s.join)]) {
+    const g = (apart[s.why[k]] = apart[s.why[k]] || { why: s.why[k], n: 0, names: [] });
+    g.n++; if (g.names.length < 8) g.names.push(s.info[k].name + (s.info[k].from ? ' (' + s.info[k].from + ')' : ''));
+  }
+  const a = s.o.auto || {};
+  const fresh = Object.entries(s.cat).filter(([k, c]) => !(a.cat?.includes(k) && s.o.cat?.[k] === c)).length
+    + Object.keys(s.split).filter((k) => !a.split?.includes(k)).length + Object.entries(s.join).filter(([k, t]) => !(a.join?.includes(k) && s.o.join?.[k] === t)).length;
+  const applied = s.o.auto ? ['cat', 'join', 'split'].reduce((n, k) => n + (s.o.auto[k]?.length || 0), 0) : 0;
+  return json({
+    moves: Object.values(moves).sort((a, b) => b.n - a.n), apart: Object.values(apart).sort((a, b) => b.n - a.n),
+    total: Object.keys(s.cat).length + Object.keys(s.split).length + Object.keys(s.join).length, fresh, applied,
+  });
+}
+
+/** Applies the suggested fixes (replacing the last ones applied), or undoes them ([undo]). */
+async function adminMapSuggestApply(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40), undo = b?.undo === true;
+  const m = await env.DB.prepare('SELECT id, source, data, overrides FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m) return json({ error: 'No such map.' }, 404);
+  const s = undo ? null : await suggestions(env, m);
+  if (!undo && !s) return json({ error: 'This map isn\'t built yet.' }, 400);
+  let n = 0;
+  await changeFixes(env, id, (o) => {
+    const auto = o.auto || {};
+    for (const k of auto.cat || []) delete o.cat?.[k];
+    for (const k of auto.join || []) delete o.join?.[k];
+    for (const k of auto.split || []) delete o.split?.[k];
+    delete o.auto;
+    if (undo) return;
+    o.cat = o.cat || {}; o.join = o.join || {}; o.split = o.split || {};
+    Object.assign(o.cat, s.cat); Object.assign(o.join, s.join); Object.assign(o.split, s.split);
+    o.auto = { cat: Object.keys(s.cat), join: Object.keys(s.join), split: Object.keys(s.split) };
+    n = o.auto.cat.length + o.auto.join.length + o.auto.split.length;
+    // New categories go next to their kind in the admin's order (Local - CBS by Local - NBC, UK - News by UK - Sports).
+    if (o.order?.length) {
+      for (const c of new Set(Object.values(s.cat))) {
+        if (o.order.includes(c)) continue;
+        const kind = c.includes(' - ') ? c.split(' - ')[0] + ' - ' : null;
+        let at = -1;
+        o.order.forEach((x, i) => { if (kind && x.startsWith(kind)) at = i; });
+        if (at < 0 && kind === 'Local - ') at = o.order.indexOf('Local stations');
+        if (at < 0 && /\+$/.test(c)) o.order.forEach((x, i) => { if (/\+$|^Sports$/.test(x)) at = i; });
+        if (at >= 0) o.order.splice(at + 1, 0, c);
+      }
+    }
+  });
+  await audit(env, user, 'map.suggest', null, undo ? `${id} undone` : `${id}: ${n} fixes`);
+  return json({ ok: true, n });
+}
+
 /** Changes the admin's fixes of map [id] with [f] (overrides object) and saves them; TVs take them at their next check-in. */
-async function changeFixes(env, id, f) {
+async function changeFixes(env, id, f, ch = null) {
   const m = await env.DB.prepare('SELECT overrides FROM channel_maps WHERE id = ?1').bind(id).first();
   if (!m) return false;
   let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {}
   f(o);
+  // A channel the admin fixes by hand is the admin's from now on, not the suggestions'.
+  if (ch && o.auto) for (const k of ['cat', 'join', 'split']) if (o.auto[k]) o.auto[k] = o.auto[k].filter((x) => x !== ch);
   for (const k of ['cat', 'join', 'split', 'rename']) if (o[k] && !Object.keys(o[k]).length) delete o[k];
   if (o.order && !o.order.length) delete o.order;
   await env.DB.prepare('UPDATE channel_maps SET overrides = ?1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(o), Date.now(), id).run();
@@ -261,7 +370,7 @@ async function adminMapFix(request, env, user, audit) {
   const b = await body(request);
   const id = clip(b?.id, 40), ch = clip(b?.ch, 120);
   const cat = b?.category == null ? null : clip(String(b.category).trim(), 80);
-  if (!ch || !(await changeFixes(env, id, (o) => { o.cat = o.cat || {}; if (cat) o.cat[ch] = cat; else delete o.cat[ch]; }))) return json({ error: 'No such map.' }, 404);
+  if (!ch || !(await changeFixes(env, id, (o) => { o.cat = o.cat || {}; if (cat) o.cat[ch] = cat; else delete o.cat[ch]; }, ch))) return json({ error: 'No such map.' }, 404);
   await audit(env, user, 'map.fix', null, `${ch} → ${cat || '(as built)'}`);
   return json({ ok: true });
 }
@@ -274,7 +383,7 @@ async function adminMapJoin(request, env, user, audit) {
   const ok = await changeFixes(env, id, (o) => {
     o.join = o.join || {}; o.split = o.split || {};
     if (into) { o.join[ch] = into; delete o.split[ch]; } else delete o.join[ch];
-  });
+  }, ch);
   if (!ok) return json({ error: 'No such map.' }, 404);
   await audit(env, user, 'map.join', null, into ? `${ch} → ${into}` : `${ch} (undone)`);
   return json({ ok: true });
@@ -287,7 +396,7 @@ async function adminMapSplit(request, env, user, audit) {
   const ok = ch && await changeFixes(env, id, (o) => {
     o.split = o.split || {}; o.join = o.join || {};
     if (on) { o.split[ch] = true; delete o.join[ch]; } else delete o.split[ch];
-  });
+  }, ch);
   if (!ok) return json({ error: 'No such map.' }, 404);
   await audit(env, user, 'map.split', null, on ? ch : `${ch} (undone)`);
   return json({ ok: true });
@@ -328,6 +437,7 @@ export async function handleMapsAdmin(request, env, url, user, audit) {
   if (request.method === 'GET') {
     if (p === '/api/admin/maps') return adminMaps(env, user);
     if (p === '/api/admin/maps/view') return adminMapView(env, url);
+    if (p === '/api/admin/maps/suggest') return adminMapSuggest(env, url);
     return null;
   }
   switch (p) {
@@ -338,6 +448,7 @@ export async function handleMapsAdmin(request, env, url, user, audit) {
     case '/api/admin/maps/join': return adminMapJoin(request, env, user, audit);
     case '/api/admin/maps/split': return adminMapSplit(request, env, user, audit);
     case '/api/admin/maps/category': return adminMapCategory(request, env, user, audit);
+    case '/api/admin/maps/suggest/apply': return adminMapSuggestApply(request, env, user, audit);
   }
   return null;
 }

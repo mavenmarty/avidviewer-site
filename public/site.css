@@ -732,3 +732,6 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .adm-ch-versions td, .adm-ch-versions th { padding: 5px 8px; }
 .adm-ch-match td:first-child { color: #f0a63c; }
 .adm-ch-you { color: #f0a63c; }
+.adm-map-sug { margin: 12px 0; border: 1px solid rgba(240,166,60,.35); border-radius: 10px; padding: 10px 14px; }
+.adm-map-sug summary { cursor: pointer; font-weight: 600; }
+.adm-map-sug h3 { margin: 14px 0 6px; font-size: 15px; }

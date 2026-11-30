@@ -21,6 +21,7 @@
     rows.forEach(function (r) { var row = el('tr'); r.cells.forEach(function (c) { row.appendChild(el('td', null, c)); }); if (r.onclick) { row.tabIndex = 0; row.addEventListener('click', r.onclick); row.addEventListener('keydown', function (e) { if (e.key === 'Enter') r.onclick(); }); } t.appendChild(row); });
   }
   var ACTIONS = {
+    'map.suggest': 'Applied or undid suggested fixes in a shared map',
     'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
     'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
@@ -431,7 +432,7 @@
   var mapView = { q: '', cat: null, joining: null, cats: [] };
   function openMap(id, label) {
     mapOpen = id; $('adm-map-view').hidden = false; $('adm-map-title').textContent = label;
-    mapView = { q: '', cat: null, joining: null, cats: [] }; $('adm-map-q').value = '';
+    mapView = { q: '', cat: null, joining: null, cats: [] }; $('adm-map-q').value = ''; $('adm-sug-out').innerHTML = ''; $('adm-map-sug').open = false;
     showMap();
     $('adm-map-view').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -441,6 +442,8 @@
   }
   function mapBtn(text, onClick, cls) { var b = el('button', 'btn ' + (cls || 'btn-ghost') + ' btn-small', text); b.type = 'button'; b.addEventListener('click', onClick); return b; }
   function showMap() {
+    var keepY = window.scrollY, box = $('adm-map-chs');
+    if (box.offsetHeight) box.style.minHeight = box.offsetHeight + 'px'; // the page doesn't jump while it redraws
     var qs = '?id=' + encodeURIComponent(mapOpen) + (mapView.q ? '&q=' + encodeURIComponent(mapView.q) : mapView.cat != null ? '&cat=' + encodeURIComponent(mapView.cat) : '');
     get('/api/admin/maps/view' + qs).then(function (d) {
       var c = $('adm-map-cats'); c.innerHTML = '';
@@ -450,7 +453,7 @@
       (d.categories || []).forEach(function (x) {
         var li = el('li', 'adm-map-cat' + (x.name === mapView.cat ? ' on' : ''));
         var open = el('button', 'linkish', x.name + (x.renamedFrom.length ? ' (was ' + x.renamedFrom.join(', ') + ')' : ''));
-        open.type = 'button'; open.addEventListener('click', function () { mapView.cat = x.name; mapView.q = ''; $('adm-map-q').value = ''; showMap(); });
+        open.type = 'button'; open.addEventListener('click', function () { mapView.cat = x.name; mapView.q = ''; $('adm-map-q').value = ''; mapView.jump = true; showMap(); });
         li.appendChild(open); li.appendChild(el('span', 'soft', ' ' + x.count));
         var tools = el('span', 'adm-map-tools');
         [['⤒', 'top', 'To the top'], ['▲', 'up', 'Up'], ['▼', 'down', 'Down'], ['⤓', 'bottom', 'To the bottom']].forEach(function (m) {
@@ -468,7 +471,7 @@
       else j.hidden = true;
       var t = $('adm-map-chs'); t.innerHTML = '';
       if (!mapView.q && mapView.cat == null) return;
-      var HOW = { main: 'Main version', rules: 'Combined by the rules', joined: 'Joined by you', split: 'Split off by you' };
+      var HOW = { main: 'Main version', rules: 'Combined when built', joined: 'Joined by you', split: 'Split off by you', autojoin: 'Joined by your rules', autosplit: 'Split off by your rules' };
       (d.channels || []).forEach(function (ch) {
         var card = el('div', 'adm-ch-card');
         var head = el('div', 'adm-ch-head');
@@ -486,7 +489,7 @@
           mapPost('/api/admin/maps/fix', { ch: ch.id, category: v });
         });
         catBox.appendChild(s);
-        if (ch.moved) { catBox.appendChild(el('div', 'soft', 'Moved by you (built: ' + (ch.builtCategory || '—') + ')')); catBox.appendChild(mapBtn('Undo move', function () { mapPost('/api/admin/maps/fix', { ch: ch.id, category: null }); })); }
+        if (ch.moved) { catBox.appendChild(el('div', 'soft', 'Moved by ' + (ch.movedByRules ? 'your rules' : 'you') + ' (built: ' + (ch.builtCategory || '—') + ')')); catBox.appendChild(mapBtn('Undo move', function () { mapPost('/api/admin/maps/fix', { ch: ch.id, category: null }); })); }
         else catBox.appendChild(el('div', 'soft', 'As built'));
         head.appendChild(catBox);
         var acts = el('div', 'adm-map-acts');
@@ -502,9 +505,9 @@
           r.appendChild(el('td', null, v.name));
           r.appendChild(el('td', 'soft', v.from));
           r.appendChild(el('td', 'soft', v.builtCategory || '—'));
-          r.appendChild(el('td', v.how === 'joined' || v.how === 'split' ? 'adm-ch-you' : 'soft', HOW[v.how]));
+          r.appendChild(el('td', v.how === 'main' || v.how === 'rules' ? 'soft' : 'adm-ch-you', HOW[v.how]));
           var a = el('td');
-          if (v.how === 'joined') a.appendChild(mapBtn('Undo join', function () { mapPost('/api/admin/maps/join', { ch: v.id, into: null }); }));
+          if (v.how === 'joined' || v.how === 'autojoin') a.appendChild(mapBtn('Undo join', function () { mapPost('/api/admin/maps/join', { ch: v.id, into: null }); }));
           if (v.how === 'rules') a.appendChild(mapBtn('Split off', function () { mapPost('/api/admin/maps/split', { ch: v.id, on: true }); }));
           r.appendChild(a); tbl.appendChild(r);
         });
@@ -519,10 +522,35 @@
         t.appendChild(lc);
       }
       if (!(d.channels || []).length && !(d.loose || []).length) t.appendChild(el('p', 'soft', 'No channels.'));
+    }).then(function () { box.style.minHeight = ''; if (!mapView.jump) window.scrollTo(0, keepY); mapView.jump = false; });
+  }
+  function showSuggestions() {
+    var out = $('adm-sug-out'); out.innerHTML = ''; out.appendChild(el('p', 'soft', 'Working them out…'));
+    get('/api/admin/maps/suggest?id=' + encodeURIComponent(mapOpen)).then(function (d) {
+      out.innerHTML = '';
+      if (d.error) { out.appendChild(el('p', 'form-msg', d.error)); return; }
+      out.appendChild(el('p', null, (d.applied ? d.applied + ' suggested fixes are applied. ' : '') + (d.fresh ? d.fresh + ' new or changed fixes suggested' + (d.applied ? ' (applying replaces the applied ones; the list shows them all).' : '.') : 'Nothing new to suggest.')));
+      var row = el('div', 'row-btns');
+      if (d.fresh) row.appendChild(mapBtn('Apply ' + d.total + ' fixes', function () { if (confirm('Apply ' + d.total + ' suggested fixes? Channels you fixed yourself stay as they are; Undo takes these back.')) post('/api/admin/maps/suggest/apply', { id: mapOpen }).then(function (r) { if (!r._ok) alert(r.error || 'That didn\'t work.'); showSuggestions(); showMap(); }); }, 'btn-primary'));
+      if (d.applied) row.appendChild(mapBtn('Undo the applied suggestions', function () { if (confirm('Take back the ' + d.applied + ' applied suggestions? Your own fixes stay.')) post('/api/admin/maps/suggest/apply', { id: mapOpen, undo: true }).then(function () { showSuggestions(); showMap(); }); }));
+      out.appendChild(row);
+      if (d.moves.length) {
+        out.appendChild(el('h3', null, 'Category moves'));
+        var tb = el('table', 'adm-table adm-ch-versions'); var h = el('tr'); ['From', 'To', 'Channels', 'For example'].forEach(function (x) { h.appendChild(el('th', null, x)); }); tb.appendChild(h);
+        d.moves.forEach(function (m) { var r = el('tr'); r.appendChild(el('td', 'soft', m.from)); r.appendChild(el('td', null, m.to)); r.appendChild(el('td', null, String(m.n))); r.appendChild(el('td', 'soft', m.names.join(' · ') + (m.n > m.names.length ? ' …' : ''))); tb.appendChild(r); });
+        out.appendChild(tb);
+      }
+      if (d.apart.length) {
+        out.appendChild(el('h3', null, 'Versions that would stand apart'));
+        var ta = el('table', 'adm-table adm-ch-versions'); var h2 = el('tr'); ['Why', 'Versions', 'For example'].forEach(function (x) { h2.appendChild(el('th', null, x)); }); ta.appendChild(h2);
+        d.apart.forEach(function (m) { var r = el('tr'); r.appendChild(el('td', null, m.why)); r.appendChild(el('td', null, String(m.n))); r.appendChild(el('td', 'soft', m.names.join(' · ') + (m.n > m.names.length ? ' …' : ''))); ta.appendChild(r); });
+        out.appendChild(ta);
+      }
     });
   }
+  $('adm-sug-show').addEventListener('click', showSuggestions);
   var mapQTimer = null;
-  $('adm-map-q').addEventListener('input', function () { clearTimeout(mapQTimer); var q = this.value.trim(); mapQTimer = setTimeout(function () { if (q.length >= 2 || !q) { mapView.q = q; showMap(); } }, 300); });
+  $('adm-map-q').addEventListener('input', function () { clearTimeout(mapQTimer); var q = this.value.trim(); mapQTimer = setTimeout(function () { if (q.length >= 2 || !q) { mapView.q = q; mapView.jump = true; showMap(); } }, 300); });
 
   // ---------------------------------------------------------------- beta channel
   function loadBeta() {
