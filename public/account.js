@@ -98,6 +98,7 @@
         me = m;
         document.getElementById('link-who').textContent = 'The device will be added to ' + me.email + '.';
         lf.hidden = false;
+        var tabs = document.getElementById('link-tabs'); if (tabs) tabs.hidden = false;
         if (pre) { codeIn.value = pretty(pre); document.getElementById('link-intro').textContent = 'The code from your device\'s QR code is filled in. Check the device below and choose Add this device.'; lookup(); } else codeIn.focus();
       });
     });
@@ -158,10 +159,14 @@
         document.getElementById('link-done-name').textContent = d.name;
         // Nov 26, 2026: an account without a playlist carries on with first-time setup.
         fetch('/api/account/manage', { credentials: 'same-origin' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (m) {
-          if (m && !m.playlists.some(function (p) { return !p.removing; })) document.getElementById('link-setup').hidden = false;
+          // No playlist yet: first-time setup is the next step (in place of the two below).
+          if (m && !m.playlists.some(function (p) { return !p.removing; })) { document.getElementById('link-setup').hidden = false; document.getElementById('link-playlist').hidden = true; document.getElementById('link-profiles').className = 'btn btn-ghost'; }
         }).catch(function () {});
         lf.hidden = true; document.getElementById('link-done').hidden = false;
       });
+    });
+    document.querySelectorAll('.mg-signout').forEach(function (b) {
+      b.addEventListener('click', function () { post('/api/auth/signout').then(function () { location.href = '/'; }); });
     });
     document.getElementById('link-another').addEventListener('click', function () {
       codeIn.value = ''; reset(); say(lmsg, ''); history.replaceState(null, '', '/link/');
