@@ -2160,7 +2160,7 @@
             var r = await post('/api/account/devices/rename', { id: d.id, name: n.trim() }); say(r._ok ? '' : r.error, !r._ok); load();
           }),
           btn('Remove', 'linkish', async function () {
-            if (!confirm('Remove ' + d.name + ' from your account? It\'s signed out and asks to be linked again, and its playlists from the account are removed. Its backup is kept for 30 days. This frees a place for another device.')) return;
+            if (!confirm('Remove ' + d.name + ' from your account? It\'s signed out and asks to be linked again, and its playlists from the account are removed. This frees a place for another device.')) return;
             await post('/api/account/devices/remove', { id: d.id }); load();
           })));
       c.appendChild(head);

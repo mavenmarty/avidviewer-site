@@ -133,7 +133,7 @@
         li.appendChild(info);
         var rm = el('button', 'btn btn-ghost btn-sm', 'Remove'); rm.type = 'button';
         rm.addEventListener('click', function () {
-          if (!confirm('Remove "' + d.name + '" from your account? It\'s signed out the next time it checks in and asks to be linked again. Its backup stays in your account for 30 days.')) return;
+          if (!confirm('Remove "' + d.name + '" from your account? It\'s signed out the next time it checks in and asks to be linked again.')) return;
           rm.disabled = true;
           post('/api/account/devices/remove', { id: d.id }).then(function (x) {
             if (!x._ok) { rm.disabled = false; say(lmsg, x.error || "That didn't work.", true); return; }
@@ -180,7 +180,7 @@
     b.addEventListener('click', function () { post('/api/auth/signout').then(function () { location.href = '/'; }); });
   });
 
-  // ---------------------------------------------------------------- /account/ and /backups/
+  // ---------------------------------------------------------------- /account/
   var acct = document.getElementById('account');
   if (!acct) return;
   var me;
@@ -206,8 +206,6 @@
       var un = me.passkeys.filter(function (p) { return p.unlocksLogins; }).map(function (p) { return p.name || 'A passkey'; });
       lw.textContent = me.lockedLogins ? 'Unlocks with: ' + (un.join(', ') || 'a passkey') + '. A passkey that can\'t do this (some password managers) can still sign you in.' : '';
     }
-    var bt = document.getElementById('backups-title');
-    if (bt) bt.textContent = 'Backups in your account · ' + me.backups.length;
     var tv = document.getElementById('devices');
     if (tv) { tv.innerHTML = '';
     if (!me.devices.length) tv.appendChild(el('li', 'soft', 'No devices linked yet.'));
@@ -221,37 +219,10 @@
       });
       var rm = el('button', 'linkish', 'Remove'); rm.type = 'button';
       rm.addEventListener('click', function () {
-        if (!confirm('Remove "' + d.name + '"? It will be signed out of your account the next time it checks in. Its playlists stay on the device, and its backup stays in your account for 30 days.')) return;
+        if (!confirm('Remove "' + d.name + '"? It will be signed out of your account the next time it checks in. Its playlists stay on the device.')) return;
         post('/api/account/devices/remove', { id: d.id }).then(load);
       });
       li.appendChild(rn); li.appendChild(rm); tv.appendChild(li);
-    });
-    }
-    var bk = document.getElementById('backups');
-    if (bk) { bk.innerHTML = '';
-    if (!me.backups.length) bk.appendChild(el('li', 'soft', 'No backups yet. Turn them on in Avid Viewer › Settings › Updates & about on a linked device.'));
-    me.backups.forEach(function (x) {
-      var li = el('li'); li.appendChild(el('span', null, x.name + (x.removed ? ' (removed device, deleted ' + when(x.deletesAt) + ')' : '')));
-      li.appendChild(el('span', 'soft', ['backed up ' + when(x.createdAt), x.playlists != null ? x.playlists + ' playlist' + (x.playlists === 1 ? '' : 's') : '', Math.max(1, Math.round(x.size / 1024)) + ' KB'].filter(Boolean).join(' · ')));
-      var pinOut = el('strong', 'pin-out');
-      var show = el('button', 'linkish', 'Show PIN'); show.type = 'button';
-      show.addEventListener('click', function () {
-        if (pinOut.textContent) { pinOut.textContent = ''; show.textContent = 'Show PIN'; return; }
-        fetch('/api/account/backups/pin', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceId: x.deviceId }) })
-          .then(function (r) { return r.json(); })
-          .then(function (o) {
-            if (o.pin) { pinOut.textContent = 'PIN ' + o.pin; show.textContent = 'Hide PIN'; return; }
-            if (o.signIn) { if (confirm(o.error + ' Sign in now?')) location.href = '/signin/?next=' + encodeURIComponent(location.pathname); return; }
-            alert(o.error || 'The PIN could not be shown.');
-          });
-      });
-      li.appendChild(show); li.appendChild(pinOut);
-      var del = el('button', 'linkish', 'Delete'); del.type = 'button';
-      del.addEventListener('click', function () {
-        if (!confirm('Delete the backup from "' + x.name + '"? It can\'t be undone. If that device is still linked and backups are on, it makes a new one within a day.')) return;
-        post('/api/account/backups/delete', { deviceId: x.deviceId }).then(load);
-      });
-      li.appendChild(del); bk.appendChild(li);
     });
     }
     var pk = document.getElementById('passkeys');

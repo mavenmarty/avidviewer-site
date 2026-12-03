@@ -4,7 +4,7 @@
   'use strict';
   var box = document.getElementById('mg-attention');
   if (!box) return;
-  var TAB = { playlists: '/playlists/', profiles: '/profiles/', devices: '/devices/', backups: '/backups/', reports: '/reports/', account: '/account/' };
+  var TAB = { playlists: '/playlists/', profiles: '/profiles/', devices: '/devices/', reports: '/reports/', account: '/account/' };
   var here = Object.keys(TAB).find(function (k) { return TAB[k] === location.pathname; }) || '';
   var open = false, showGone = false, last = { items: [], dismissed: [] };
   function post(path, data) {
@@ -75,7 +75,7 @@
         if (!a.removeDevice) return;
         var rb = el('button', 'linkish', a.label); rb.type = 'button';
         rb.addEventListener('click', function () {
-          if (!confirm('Remove this device from your account? It\'s signed out at its next check-in, its waiting changes are dropped, and its backup is kept for 30 days.')) return;
+          if (!confirm('Remove this device from your account? It\'s signed out at its next check-in and its waiting changes are dropped.')) return;
           rb.disabled = true;
           post('/api/account/devices/remove', { id: a.removeDevice }).then(function () { window.dispatchEvent(new Event('avid:changed')); location.reload(); });
         });

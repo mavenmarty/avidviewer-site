@@ -70,6 +70,11 @@ export default {
       return Response.redirect(new URL('/playlists/', url).toString(), 302);
     }
 
+    // Backups were retired (Dec 3, 2026): the old page goes to the account.
+    if (url.pathname === '/backups' || url.pathname.startsWith('/backups/')) {
+      return Response.redirect(new URL('/account/', url).toString(), 302);
+    }
+
     // The What's new page was taken off the site (Nov 15, 2026): old links go to the user guide.
     if (url.pathname === '/releases' || url.pathname.startsWith('/releases/')) {
       return Response.redirect(new URL('/guide/', url).toString(), 302);

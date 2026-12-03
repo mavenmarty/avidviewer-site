@@ -16,7 +16,6 @@ const HOUR = 60 * MIN;
 const DAY = 24 * HOUR;
 const STALE = 15 * MIN;          // a device with changes waiting that hasn't checked in for this long
 const NO_CATALOG = 10 * MIN;     // a playlist on a device that still hasn't sent its categories
-const OLD_BACKUP = 3 * DAY;
 const STOP_SLOW = 2 * MIN;
 export const AWAY = 7 * DAY;    // a device not seen for this long is Away: its waiting changes stop raising items
 const MIN_APP = '1.15.0';
@@ -49,14 +48,13 @@ export function explain(error) {
 export async function attention(env, user) {
   const uid = user.id;
   const now = Date.now();
-  const [devs, targets, profs, cats, backups] = await Promise.all([
+  const [devs, targets, profs, cats] = await Promise.all([
     env.DB.prepare(`SELECT id, name, app_version, managed_at, last_seen, playing, playing_at, stop_at,
         (SELECT count(*) FROM device_profiles dp WHERE dp.device_id = devices.id) AS nprof FROM devices WHERE user_id = ?1 AND revoked_at IS NULL ORDER BY created_at`).bind(uid).all(),
     env.DB.prepare(`SELECT t.playlist_id, t.device_id, t.action, t.status, t.error, t.updated_at, p.name, p.removing, (p.vault IS NOT NULL) AS kept
         FROM playlist_targets t JOIN account_playlists p ON p.id = t.playlist_id WHERE t.user_id = ?1`).bind(uid).all(),
     env.DB.prepare('SELECT id, name, kids, pin FROM profiles WHERE user_id = ?1 ORDER BY sort').bind(uid).all(),
     env.DB.prepare('SELECT playlist_id FROM playlist_catalogs WHERE user_id = ?1').bind(uid).all(),
-    env.DB.prepare('SELECT device_id, created_at FROM backups WHERE user_id = ?1').bind(uid).all().catch(() => ({ results: [] })),
   ]);
   const dev = new Map(devs.results.map((d) => [d.id, d]));
   const items = [];
@@ -95,7 +93,7 @@ export async function attention(env, user) {
     if (away(d)) {
       add(`away:${d.id}:${d.last_seen}`, 'info', 'devices', `${d.name} hasn’t checked in for ${Math.floor((now - d.last_seen) / DAY)} days`,
         (n ? `${n} change${n === 1 ? '' : 's'} wait for it and arrive when Avid Viewer is opened on it again. ` : 'Nothing is waiting for it. ') +
-        'If you no longer use it, remove it: it’s signed out at its next check-in and its backup is kept 30 days.',
+        'If you no longer use it, remove it: it’s signed out at its next check-in.',
         [{ label: 'Remove device', removeDevice: d.id }]);
     } else if (n && now - (d.last_seen || 0) > STALE) {
       add(`waiting:${d.id}`, 'warn', 'devices', `${n} change${n === 1 ? '' : 's'} waiting for ${d.name}`,
@@ -147,19 +145,6 @@ export async function attention(env, user) {
       add(`historykey:${waiting.join(',')}`, 'info', 'profiles', `${list(waiting)} can’t share where you stopped yet`,
         'Unlock once with your passkey so these TVs get the key that keeps what you watch private. Until then each TV keeps its own place.',
         [{ label: 'Unlock with passkey', href: '/profiles/#history' }]);
-    }
-  }
-  // Backups.
-  if (!(typeof env.BACKUP_PIN_KEY === 'string' && env.BACKUP_PIN_KEY.length)) {
-    add('backupsoff', 'error', 'backups', 'Backups can’t be saved right now',
-      'The website refuses backups until its BACKUP_PIN_KEY secret is added (Cloudflare › Workers › avidviewer › Settings › Variables and Secrets, as a Secret). Devices see “Backups aren’t turned on yet”.');
-  }
-  for (const b of backups.results) {
-    const d = dev.get(b.device_id);
-    if (d && now - b.created_at > OLD_BACKUP) {
-      if (away(d)) continue;
-      add(`backupold:${b.device_id}:${b.created_at}`, 'warn', 'backups', `${d.name}’s last backup was ${ago(b.created_at, now)}`,
-        'Devices back up once a day when something changed. Check Back up every day in Avid Viewer › Settings › Updates & about on that device, or press Back up now.');
     }
   }
   // Nov 26, 2026: unfinished first-time setup (only for accounts that started it on /start/).

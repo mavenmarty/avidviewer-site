@@ -49,18 +49,14 @@ async function stats(env) {
   const playlists = await one('SELECT COUNT(*) AS n FROM account_playlists');
   const playlistsWaiting = await one("SELECT COUNT(*) AS n FROM playlist_targets WHERE status = 'waiting'");
   const launchNews = await one('SELECT COUNT(*) AS n FROM signups');
-  const backupCount = await one('SELECT COUNT(*) AS n FROM backups');
-  const backupBytes = await one('SELECT COALESCE(SUM(size), 0) AS n FROM backups');
   const versions = (await env.DB.prepare(
     "SELECT COALESCE(app_version, 'unknown') AS v, COUNT(*) AS n FROM devices WHERE revoked_at IS NULL GROUP BY v ORDER BY n DESC LIMIT 12"
   ).all()).results;
   const daily = (await env.DB.prepare(
     'SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM users WHERE created_at > ?1 GROUP BY day ORDER BY day'
   ).bind(iso(now - 30 * DAY)).all()).results;
-  // Whether the BACKUP_PIN_KEY secret reaches the Worker (never its value): without it backups are refused.
-  const backupsReady = typeof env.BACKUP_PIN_KEY === 'string' && env.BACKUP_PIN_KEY.length > 0;
   const licensesEnding = (await endingSoon(env, now)).map((x) => ({ id: x.id, email: x.email, status: x.status, kind: x.kind, endsAt: x.endsAt }));
-  return json({ users, new7, new30, active7, suspended, tvs, tvs7, passkeys, playlists, playlistsWaiting, launchNews, backupCount, backupBytes, backupsReady, versions, daily, licensesEnding });
+  return json({ users, new7, new30, active7, suspended, tvs, tvs7, passkeys, playlists, playlistsWaiting, launchNews, versions, daily, licensesEnding });
 }
 
 async function users(env, url) {
