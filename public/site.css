@@ -735,3 +735,7 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .adm-map-sug { margin: 12px 0; border: 1px solid rgba(240,166,60,.35); border-radius: 10px; padding: 10px 14px; }
 .adm-map-sug summary { cursor: pointer; font-weight: 600; }
 .adm-map-sug h3 { margin: 14px 0 6px; font-size: 15px; }
+/* The "Adding a version" bar stays on screen while the list scrolls (Dec 3, 2026). */
+#adm-map-joining:not([hidden]) { position: sticky; top: 80px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 0 0 8px; background: #2a2118; border: 1px solid rgba(240,166,60,.45); border-radius: 10px; }
+#adm-join-q { flex: 1 1 200px; padding: 7px 10px; border-radius: 7px; font-size: 14px; }
+#adm-map-where { scroll-margin-top: 170px; }

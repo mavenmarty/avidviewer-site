@@ -477,8 +477,16 @@
       });
       $('adm-map-where').textContent = mapView.q ? 'Channels matching “' + mapView.q + '”' : mapView.cat != null ? 'Channels in ' + mapView.cat + ' (first 500)' : 'Choose a category or search.';
       var j = $('adm-map-joining');
-      if (mapView.joining) { j.hidden = false; j.textContent = 'Adding a version to “' + mapView.joining.name + '”: search for it, then press “Add to ' + mapView.joining.name + '” on its card. '; j.appendChild(mapBtn('Cancel', function () { mapView.joining = null; showMap(); })); }
-      else j.hidden = true;
+      if (mapView.joining) {
+        var keepFocus = document.activeElement && document.activeElement.id === 'adm-join-q';
+        j.hidden = false; j.textContent = '';
+        j.appendChild(el('span', null, 'Adding a version to “' + mapView.joining.name + '”: find it here or in the list, then press “Add to ' + mapView.joining.name + '” on its card. '));
+        var jq = el('input'); jq.id = 'adm-join-q'; jq.type = 'search'; jq.placeholder = 'Search channels'; jq.setAttribute('aria-label', 'Search channels to add'); jq.value = mapView.q;
+        jq.addEventListener('input', function () { $('adm-map-q').value = jq.value; $('adm-map-q').dispatchEvent(new Event('input')); });
+        j.appendChild(jq);
+        j.appendChild(mapBtn('Cancel', function () { mapView.joining = null; showMap(); }));
+        if (keepFocus) { jq.focus({ preventScroll: true }); jq.setSelectionRange(jq.value.length, jq.value.length); }
+      } else j.hidden = true;
       var t = $('adm-map-chs'); t.innerHTML = '';
       if (!mapView.q && mapView.cat == null) return;
       var HOW = { main: 'Main version', rules: 'Combined when built', joined: 'Joined by you', split: 'Split off by you', autojoin: 'Joined by your rules', autosplit: 'Split off by your rules' };
@@ -504,7 +512,8 @@
         head.appendChild(catBox);
         var acts = el('div', 'adm-map-acts');
         if (mapView.joining && mapView.joining.id !== ch.id) acts.appendChild(mapBtn('Add to ' + mapView.joining.name, function () { var into = mapView.joining.id; mapView.joining = null; mapPost('/api/admin/maps/join', { ch: ch.id, into: into }); }, 'btn-primary'));
-        else if (!mapView.joining) acts.appendChild(mapBtn('Add a version…', function () { mapView.joining = { id: ch.id, name: ch.name }; $('adm-map-q').value = ''; $('adm-map-q').focus(); showMap(); }));
+        // Dec 3, 2026 (owner): the page stays where it is (the list too); the bar pinned at the top has a search box.
+        else if (!mapView.joining) acts.appendChild(mapBtn('Add a version…', function () { mapView.joining = { id: ch.id, name: ch.name }; showMap(); }));
         if (ch.splitFrom) acts.appendChild(mapBtn('Undo split', function () { mapPost('/api/admin/maps/split', { ch: ch.id, on: false }); }));
         head.appendChild(acts);
         card.appendChild(head);
@@ -532,7 +541,7 @@
         t.appendChild(lc);
       }
       if (!(d.channels || []).length && !(d.loose || []).length) t.appendChild(el('p', 'soft', 'No channels.'));
-    }).then(function () { box.style.minHeight = ''; if (!mapView.jump) window.scrollTo(0, keepY); mapView.jump = false; });
+    }).then(function () { box.style.minHeight = ''; if (!mapView.jump) window.scrollTo(0, keepY); else if (mapView.joining) $('adm-map-where').scrollIntoView({ block: 'start' }); mapView.jump = false; });
   }
   function showSuggestions() {
     var out = $('adm-sug-out'); out.innerHTML = ''; out.appendChild(el('p', 'soft', 'Working them out…'));
