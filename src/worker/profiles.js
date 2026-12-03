@@ -23,7 +23,7 @@ import { setupStatus } from './setup.js';
 import { json, body, randomToken, sha256hex } from './auth.js';
 import { deviceFor, deviceLimit } from './devices.js';
 import { historySummary } from './history.js';
-import { mapForNames } from './maps.js';
+import { carryFixes, mapForNames } from './maps.js';
 
 const clip = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
 const PIN = /^[0-9a-f]{8,64}:[0-9a-f]{64}$/;
@@ -234,6 +234,9 @@ async function tvCatalog(request, env) {
   const data = JSON.stringify({ live, movie: cats(b?.movie), series: cats(b?.series), device: d.name });
   // Nov 29, 2026: a catalog like a shared map's uses that map.
   const mapId = await mapForNames(env, live.map((g) => g.n)).catch(() => null);
+  // Dec 3, 2026: channel ids that changed keep their map fixes (see carryFixes).
+  const prev = await env.DB.prepare('SELECT data FROM playlist_catalogs WHERE playlist_id = ?1').bind(pl).first();
+  if (prev?.data) await carryFixes(env, pl, prev.data, live).catch(() => {});
   await env.DB.prepare(`INSERT INTO playlist_catalogs (playlist_id, user_id, data, updated_at, map_id) VALUES (?1, ?2, ?3, ?4, ?5)
     ON CONFLICT(playlist_id) DO UPDATE SET data = ?3, updated_at = ?4, map_id = ?5`).bind(pl, d.user_id, data, Date.now(), mapId).run();
   return json({ ok: true });

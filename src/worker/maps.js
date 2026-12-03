@@ -452,3 +452,53 @@ export async function handleMapsAdmin(request, env, url, user, audit) {
   }
   return null;
 }
+
+// ---------------------------------------------------------------- fixes kept when channel ids change (Dec 3, 2026)
+/**
+ * Avid Viewer 1.32 beta 12 numbers event slots apart from channels ("us1578947~e1"), so a channel no longer changes id
+ * when a game shares its stream. A playlist's ids change once with that. When a device sends the source playlist's
+ * channels and some fixed channels' ids are gone, each is found again by its name and category (same stream first),
+ * the fixes move to the new id, and the map is asked to be built again.
+ */
+export async function carryFixes(env, pl, oldData, newLive) {
+  let old; try { old = JSON.parse(oldData || '{}'); } catch { return; }
+  if (!Array.isArray(old.live)) return;
+  const maps = (await env.DB.prepare('SELECT id, overrides FROM channel_maps WHERE source = ?1').bind(pl).all()).results;
+  if (!maps.length) return;
+  const index = (live) => { const m = new Map(); for (const g of live) for (const [id, name] of g.ch || []) m.set(id, { name, group: g.n }); return m; };
+  const before = index(old.live), after = index(newLive);
+  const byNameGroup = new Map();
+  for (const [id, x] of after) { const k = x.name + '\u0001' + x.group; (byNameGroup.get(k) || byNameGroup.set(k, []).get(k)).push(id); }
+  const base = (id) => id.split('~')[0];
+  for (const m of maps) {
+    let o; try { o = JSON.parse(m.overrides || '{}'); } catch { continue; }
+    const used = new Set(), memo = new Map();
+    const move = (id) => {
+      if (memo.has(id)) return memo.get(id);
+      const r = find(id); memo.set(id, r); return r;
+    };
+    const find = (id) => {
+      if (after.has(id) || !before.has(id)) return id;
+      const x = before.get(id);
+      const cands = (byNameGroup.get(x.name + '\u0001' + x.group) || []).filter((c) => !used.has(c));
+      const pick = cands.find((c) => base(c) === base(id)) || (cands.length === 1 ? cands[0] : null);
+      if (!pick) return id;
+      used.add(pick); return pick;
+    };
+    let n = 0;
+    const remap = (obj, values) => {
+      if (!obj) return obj;
+      const out = {};
+      for (const [k, v] of Object.entries(obj)) {
+        const nk = move(k); const nv = values ? move(v) : v;
+        if (nk !== k || nv !== v) n++;
+        out[nk] = nv;
+      }
+      return out;
+    };
+    o.cat = remap(o.cat, false); o.split = remap(o.split, false); o.join = remap(o.join, true);
+    if (o.auto) for (const k of ['cat', 'join', 'split']) if (o.auto[k]) o.auto[k] = o.auto[k].map((id) => move(id));
+    if (!n) continue;
+    await env.DB.prepare('UPDATE channel_maps SET overrides = ?1, want_build = 1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(o), Date.now(), m.id).run();
+  }
+}
