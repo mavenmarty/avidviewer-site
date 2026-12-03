@@ -459,9 +459,13 @@
 
   // ---- signed out: step 1
   function startSignedOut() {
+    // Dec 3, 2026: the 15-second refresh drew this form again (signed out, it lands here) and wiped the name and email
+    // being typed. Nothing on it changes by itself, so it isn't redrawn; signing in opens a new page anyway.
+    if (document.getElementById('st-signed-out')) return;
+    editing = true;
     var b = stPage(0, 'Let’s get your TV watching', 'About 4 minutes. You’ll need your TV service’s login (Xtream) or M3U link.');
     if (ST.code) b.appendChild(note('A TV sent you here (code ' + prettyCode(ST.code) + '). It’s linked to your account as soon as you’ve signed in: nothing to type on the TV.', 'tv'));
-    var f = el('form', 'mg-card st-form'); f.noValidate = true;
+    var f = el('form', 'mg-card st-form'); f.noValidate = true; f.id = 'st-signed-out';
     var fn = field('Your first name', 'text', ST.fn, { maxlength: '40', autocomplete: 'given-name' });
     add(fn, el('span', 'fineprint', 'It names your profile on the TV. You can add other people later.'));
     var em = field('Email', 'email', '', { autocomplete: 'email', required: '' });
