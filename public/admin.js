@@ -23,7 +23,7 @@
   var ACTIONS = {
     'map.suggest': 'Applied or undid suggested fixes in a shared map',
     'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
-    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
+    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
   var LENGTHS = [['7d', '7 days'], ['1m', '1 month'], ['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['perpetual', 'Perpetual']];
@@ -295,6 +295,16 @@
       }
 
       box.appendChild(el('h3', null, 'Devices'));
+      // Dec 3, 2026 (owner): this account's device limit, changeable (the usual is the same for everyone).
+      var lim = el('p', u.deviceLimitCustom ? 'adm-warn' : 'soft', 'Device limit: ' + u.deviceLimit + (u.deviceLimitCustom ? ' (changed; the usual is ' + u.usualDeviceLimit + ')' : ' (the usual)') + ' · ' + d.devices.filter(function (t) { return !t.removedAt; }).length + ' linked. ');
+      var limBtn = el('button', 'linkish', 'Change'); limBtn.type = 'button';
+      limBtn.addEventListener('click', function () {
+        var v = prompt('Device limit for ' + u.email + ' (1–50; empty for the usual ' + u.usualDeviceLimit + ')', String(u.deviceLimit));
+        if (v === null) return;
+        v = v.trim();
+        ask('Change the device limit?', u.email + ' can then have ' + (v || u.usualDeviceLimit) + ' linked devices' + (v ? '' : ' (the usual)') + '. Devices already linked stay linked either way.', false, false, function (reason) { return post('/api/admin/device-limit', { userId: u.id, limit: v === '' ? null : Number(v), reason: reason }); }, id);
+      });
+      lim.appendChild(limBtn); box.appendChild(lim);
       var tvs = el('ul', 'rows');
       if (!d.devices.length) tvs.appendChild(el('li', 'soft', 'No devices linked.'));
       d.devices.forEach(function (t) {

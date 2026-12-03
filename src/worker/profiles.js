@@ -21,7 +21,7 @@
 
 import { setupStatus } from './setup.js';
 import { json, body, randomToken, sha256hex } from './auth.js';
-import { deviceFor, MAX_DEVICES } from './devices.js';
+import { deviceFor, deviceLimit } from './devices.js';
 import { historySummary } from './history.js';
 import { mapForNames } from './maps.js';
 
@@ -320,7 +320,7 @@ export async function manage(env, user) {
       json_array_length(data, '$.movie') AS movie, json_array_length(data, '$.series') AS series FROM playlist_catalogs WHERE user_id = ?1`).bind(uid).all(),
   ]);
   return json({
-    deviceLimit: MAX_DEVICES,
+    deviceLimit: await deviceLimit(env, uid),
     devices: devs.results.map((d) => ({
       id: d.id, name: d.name, model: d.model, appVersion: d.app_version, pubkey: d.pubkey || null, managed: Boolean(d.managed_at),
       lastSeen: d.last_seen, ownProfiles: d.profiles ? JSON.parse(d.profiles) : [],

@@ -34,7 +34,7 @@ import {
 import { isoBase64URL } from '@simplewebauthn/server/helpers';
 import { mailConfigured, sendMail } from './mail.js';
 import { handleAdminApi } from './admin.js';
-import { MAX_DEVICES, linkLookup, linkApprove, linkSetupToken, devicesFor, deviceRename, deviceRemove, backupsFor, backupDelete, backupPin } from './devices.js';
+import { deviceLimit, linkLookup, linkApprove, linkSetupToken, devicesFor, deviceRename, deviceRemove, backupsFor, backupDelete, backupPin } from './devices.js';
 
 const LINK_TTL = 15 * 60 * 1000;
 const SESSION_TTL = 30 * 24 * 3600 * 1000;
@@ -320,7 +320,7 @@ async function me(env, user) {
     adminReady: user.role === 'admin' && user.session_method === 'passkey',
     watchHistory: Boolean(user.watch_history),
     devices: await devicesFor(env, user.id),
-    deviceLimit: MAX_DEVICES,
+    deviceLimit: await deviceLimit(env, user.id),
     license: await licenseFor(env, user.id),
     troubleshooting: await accountTroubleshooting(env, user.id), // Nov 21: lines, last channel loads
     backups: await backupsFor(env, user.id),

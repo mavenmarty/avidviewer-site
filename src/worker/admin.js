@@ -9,7 +9,7 @@
 
 import { json, body, randomToken, sendSignInLink } from './auth.js';
 import { handleMapsAdmin } from './maps.js';
-import { backupsFor } from './devices.js';
+import { backupsFor, MAX_DEVICES } from './devices.js';
 import { adminLicense, licenseFor, licensesByUser, endingSoon } from './licenses.js';
 import { adminReseller, adminLinesFor, handleResellerAdmin, adminPackages, hostsFor, configured as resellerOn } from './reseller.js';
 import { adminBeta, adminBetaChoose, adminBetaOffer } from './beta.js';
@@ -24,7 +24,7 @@ async function audit(env, admin, action, target, detail = null, reason = null) {
 }
 
 async function target(env, id) {
-  return env.DB.prepare('SELECT id, email, status, role, created_at, last_sign_in, watch_history FROM users WHERE id = ?1').bind(String(id || '')).first();
+  return env.DB.prepare('SELECT id, email, status, role, created_at, last_sign_in, watch_history, device_limit FROM users WHERE id = ?1').bind(String(id || '')).first();
 }
 
 function needReason(b) {
@@ -99,7 +99,7 @@ async function userDetail(env, url) {
     all('SELECT at, browser, step, error, message FROM passkey_failures WHERE user_id = ?1 ORDER BY at DESC LIMIT 10').catch(() => []),
   ]);
   return json({
-    user: { id: u.id, email: u.email, status: u.status, role: u.role, createdAt: u.created_at, lastSignIn: u.last_sign_in, watchHistory: Boolean(u.watch_history), playlists: counts?.playlists || 0, deviceOnlyPlaylists: counts?.device_only || 0, license: await licenseFor(env, u.id) },
+    user: { id: u.id, email: u.email, status: u.status, role: u.role, createdAt: u.created_at, lastSignIn: u.last_sign_in, watchHistory: Boolean(u.watch_history), deviceLimit: u.device_limit || MAX_DEVICES, deviceLimitCustom: Boolean(u.device_limit), usualDeviceLimit: MAX_DEVICES, playlists: counts?.playlists || 0, deviceOnlyPlaylists: counts?.device_only || 0, license: await licenseFor(env, u.id) },
     licenses: (await env.DB.prepare('SELECT kind, starts_at, ends_at, source, granted_by, note, created_at, revoked_at FROM licenses WHERE user_id = ?1 ORDER BY created_at DESC').bind(u.id).all()).results
       .map((l) => ({ kind: l.kind, startsAt: l.starts_at, endsAt: l.ends_at, source: l.source, by: l.granted_by, note: l.note, revokedAt: l.revoked_at })),
     devices: devices.map((d) => ({ id: d.id, name: d.name, model: d.model, appVersion: d.app_version, linkedAt: d.created_at, lastSeen: d.last_seen, removedAt: d.revoked_at })),
@@ -151,6 +151,22 @@ async function revokeTv(request, env, admin) {
   await env.DB.prepare('UPDATE devices SET revoked_at = ?1 WHERE id = ?2').bind(Date.now(), d.id).run();
   await audit(env, admin, 'revoke_tv', await target(env, d.user_id), d.name, reason);
   return json({ ok: true });
+}
+
+/** Dec 3, 2026 (owner): one account's device limit ([limit] empty or null: back to the usual). Devices already linked stay. */
+async function setDeviceLimit(request, env, admin) {
+  const b = await body(request);
+  const reason = needReason(b);
+  const u = await target(env, b?.userId);
+  if (!u) return json({ error: 'No such account.' }, 404);
+  if (!reason) return json({ error: 'Give a reason (it goes in the audit log).' }, 400);
+  const raw = b?.limit;
+  const n = raw === null || raw === '' || raw === undefined ? null : Number(raw);
+  if (n !== null && !(Number.isInteger(n) && n >= 1 && n <= 50)) return json({ error: 'Choose a whole number from 1 to 50, or leave it empty for the usual ' + MAX_DEVICES + '.' }, 400);
+  const value = n === MAX_DEVICES ? null : n;
+  await env.DB.prepare('UPDATE users SET device_limit = ?1 WHERE id = ?2').bind(value, u.id).run();
+  await audit(env, admin, 'device_limit', u, `${u.device_limit || MAX_DEVICES} → ${value || MAX_DEVICES}${value ? '' : ' (usual)'}`, reason);
+  return json({ ok: true, limit: value || MAX_DEVICES });
 }
 
 async function suspend(request, env, admin) {
@@ -267,6 +283,7 @@ export async function handleAdminApi(request, env, url, user) {
     case '/api/admin/license': return adminLicense(request, env, user, audit, body);
     case '/api/admin/revoke-tv': return revokeTv(request, env, user);
     case '/api/admin/suspend': return suspend(request, env, user);
+    case '/api/admin/device-limit': return setDeviceLimit(request, env, user);
     case '/api/admin/end-sessions': return endSessions(request, env, user);
     case '/api/admin/resend-link': return resendLink(request, env, url, user);
     case '/api/admin/delete': return deleteUser(request, env, user);
