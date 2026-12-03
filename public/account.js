@@ -306,10 +306,18 @@
     var names = {}; me.devices.forEach(function (d) { names[d.id] = d.name; });
     var ul = document.getElementById('trouble-loads'); ul.innerHTML = '';
     if (!T.loads.length) ul.appendChild(el('li', 'soft', me.devices.length ? 'No device has reported yet. Devices report after loading channels (Avid Viewer 1.24 or newer).' : 'No devices linked yet.'));
+    T.loads.sort(function (a, b) { var da = names[a.deviceId] || '', db = names[b.deviceId] || ''; return da === db ? String(a.name).localeCompare(b.name) : da.localeCompare(db); });
     T.loads.forEach(function (x) {
       var li = el('li');
       li.appendChild(el('span', null, (names[x.deviceId] || 'A device') + ' · ' + x.name));
-      li.appendChild(el('span', x.ok ? 'soft' : 'mg-warn', (x.ok ? (x.channels != null ? x.channels.toLocaleString() + ' channels' : 'Loaded') : (PROBLEM[x.problem] || PROBLEM.other)) + ' · ' + ago(x.at)));
+      // Dec 2, 2026: when it last updated; an update that didn't finish, or none at all, is a warning.
+      var unfinished = x.startedAt && (!x.at || x.startedAt > x.at) && Date.now() - x.startedAt > 15 * 60e3;
+      if (x.never) li.appendChild(el('span', 'mg-warn', 'Never loaded on this device. Open the playlist there, or update it in Settings › Playlists.'));
+      else {
+        if (unfinished) li.appendChild(el('span', 'mg-warn', 'The last update didn\'t finish (started ' + ago(x.startedAt) + '). The app may have closed or run out of memory while loading.'));
+        if (x.at) li.appendChild(el('span', x.ok ? 'soft' : 'mg-warn', (x.ok ? 'Updated ' + new Date(x.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' (' + ago(x.at) + ') · ' + (x.channels != null ? x.channels.toLocaleString() + ' channels' : 'loaded') : (PROBLEM[x.problem] || PROBLEM.other) + ' · ' + ago(x.at))));
+        else if (!unfinished) li.appendChild(el('span', 'soft', 'Updating now…'));
+      }
       // The subscription's end date, when the provider gives one (warned within 30 days).
       if (x.expiresAt) li.appendChild(el('span', x.expiresAt - Date.now() < 30 * 864e5 ? 'mg-warn' : 'soft', (x.expiresAt <= Date.now() ? 'Subscription ended ' : 'Subscription ends ') + dd(x.expiresAt) + (x.expiresAt <= Date.now() ? '. Contact your service provider to renew.' : '')));
       ul.appendChild(li);

@@ -186,12 +186,15 @@ async function tvLoadStatus(request, env, d) {
     if (!localId) continue;
     const ok = p?.ok === true;
     const problem = ok ? null : (PROBLEMS.includes(p?.problem) ? p.problem : 'other');
-    const at = Number.isFinite(p?.at) && p.at > now - 30 * DAY && p.at <= now + 60_000 ? p.at : now;
+    const when = (t) => (Number.isFinite(t) && t > now - 90 * DAY && t <= now + 60_000 ? t : null);
+    // Dec 2, 2026: a playlist with only a start (its first update never finished) has no time yet.
+    const started = when(p?.startedAt);
+    const at = when(p?.at) ?? (p?.at === null && started ? 0 : now);
     stmts.push(env.DB.prepare(
-      `INSERT INTO device_load_status (device_id, local_id, user_id, name, ok, channels, problem, detail, at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-       ON CONFLICT(device_id, local_id) DO UPDATE SET user_id = ?3, name = ?4, ok = ?5, channels = ?6, problem = ?7, detail = ?8, at = ?9, expires_at = ?10`
+      `INSERT INTO device_load_status (device_id, local_id, user_id, name, ok, channels, problem, detail, at, expires_at, started_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+       ON CONFLICT(device_id, local_id) DO UPDATE SET user_id = ?3, name = ?4, ok = ?5, channels = ?6, problem = ?7, detail = ?8, at = ?9, expires_at = ?10, started_at = ?11`
     ).bind(d.id, localId, d.user_id, clip(p?.name, 80) || null, ok ? 1 : 0, Number.isFinite(p?.channels) ? Math.max(0, Math.floor(p.channels)) : null, problem, clip(p?.detail, 200) || null, at,
-      Number.isFinite(p?.expiresAt) && p.expiresAt > 0 ? Math.floor(p.expiresAt) : null));
+      Number.isFinite(p?.expiresAt) && p.expiresAt > 0 ? Math.floor(p.expiresAt) : null, started));
   }
   // Playlists the device no longer has.
   const keep = list.map((p) => clip(p?.localId, 80)).filter(Boolean);
@@ -217,13 +220,20 @@ export async function handleResellerTvApi(request, env, p) {
 export async function accountTroubleshooting(env, userId) {
   const lines = (await env.DB.prepare('SELECT line_id, name, expires_at, enabled, checked_at FROM reseller_lines WHERE user_id = ?1 ORDER BY name').bind(userId).all()).results;
   const loads = (await env.DB.prepare(
-    `SELECT s.device_id, s.local_id, s.name, s.ok, s.channels, s.problem, s.at, s.expires_at FROM device_load_status s
+    `SELECT s.device_id, s.local_id, s.name, s.ok, s.channels, s.problem, s.at, s.expires_at, s.started_at FROM device_load_status s
        JOIN devices d ON d.id = s.device_id AND d.revoked_at IS NULL WHERE s.user_id = ?1 ORDER BY s.name`
+  ).bind(userId).all()).results;
+  // Dec 2, 2026: live playlists a device has that it has never reported loading.
+  const never = (await env.DB.prepare(
+    `SELECT p.device_id, p.local_id, p.name FROM device_playlists p JOIN devices d ON d.id = p.device_id AND d.revoked_at IS NULL
+       WHERE p.user_id = ?1 AND p.enabled = 1 AND p.live = 1
+         AND NOT EXISTS (SELECT 1 FROM device_load_status s WHERE s.device_id = p.device_id AND s.local_id = p.local_id)`
   ).bind(userId).all()).results;
   const pending = (await env.DB.prepare("SELECT id, reload_requested_at, check_requested_at FROM devices WHERE user_id = ?1 AND revoked_at IS NULL").bind(userId).all()).results;
   return {
     reseller: lines.map((l) => ({ name: l.name || 'Subscription', expiresAt: l.expires_at, enabled: Boolean(l.enabled), checkedAt: l.checked_at })),
-    loads: loads.map((x) => ({ deviceId: x.device_id, name: x.name || 'Playlist', ok: Boolean(x.ok), channels: x.channels, problem: x.problem, at: x.at, expiresAt: x.expires_at })),
+    loads: loads.map((x) => ({ deviceId: x.device_id, name: x.name || 'Playlist', ok: Boolean(x.ok), channels: x.channels, problem: x.problem, at: x.at, expiresAt: x.expires_at, startedAt: x.started_at }))
+      .concat(never.map((x) => ({ deviceId: x.device_id, name: x.name || 'Playlist', never: true }))),
     requested: Object.fromEntries(pending.map((x) => [x.id, { reload: Boolean(x.reload_requested_at), check: Boolean(x.check_requested_at) }])),
   };
 }
