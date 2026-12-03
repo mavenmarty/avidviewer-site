@@ -511,6 +511,8 @@
         else catBox.appendChild(el('div', 'soft', 'As built'));
         head.appendChild(catBox);
         var acts = el('div', 'adm-map-acts');
+        // Dec 3, 2026 (owner): the channel being added to can cancel from its own card too (and Esc anywhere).
+        if (mapView.joining && mapView.joining.id === ch.id) acts.appendChild(mapBtn('Cancel adding', function () { mapView.joining = null; showMap(); }));
         if (mapView.joining && mapView.joining.id !== ch.id) acts.appendChild(mapBtn('Add to ' + mapView.joining.name, function () { var into = mapView.joining.id; mapView.joining = null; mapPost('/api/admin/maps/join', { ch: ch.id, into: into }); }, 'btn-primary'));
         // Dec 3, 2026 (owner): the page stays where it is (the list too); the bar pinned at the top has a search box.
         else if (!mapView.joining) acts.appendChild(mapBtn('Add a version…', function () { mapView.joining = { id: ch.id, name: ch.name }; showMap(); }));
@@ -568,6 +570,9 @@
     });
   }
   $('adm-sug-show').addEventListener('click', showSuggestions);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && mapView.joining && !$('adm-map-view').hidden) { e.preventDefault(); mapView.joining = null; showMap(); }
+  });
   var mapQTimer = null;
   $('adm-map-q').addEventListener('input', function () { clearTimeout(mapQTimer); var q = this.value.trim(); mapQTimer = setTimeout(function () { if (q.length >= 2 || !q) { mapView.q = q; mapView.jump = true; showMap(); } }, 300); });
 
