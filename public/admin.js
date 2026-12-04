@@ -487,6 +487,12 @@
         if (keepFocus) { jq.focus({ preventScroll: true }); jq.setSelectionRange(jq.value.length, jq.value.length); }
       } else j.hidden = true;
       var t = $('adm-map-chs'); t.innerHTML = '';
+      // Dec 4, 2026: a bulk change (made outside these buttons) can be put back in one step.
+      if (d.restorable) {
+        var rb = el('div', 'adm-map-acts'); rb.appendChild(el('span', 'soft', 'Last bulk change: ' + d.restorable + ' '));
+        rb.appendChild(mapBtn('Put the fixes back as before it', function () { if (confirm('Put every fix back as it was before “' + d.restorable + '”? Fixes made since then are lost too.')) mapPost('/api/admin/maps/restore', {}); }));
+        t.appendChild(rb);
+      }
       if (!mapView.q && mapView.cat == null) return;
       var HOW = { main: 'Main version', rules: 'Combined when built', joined: 'Joined by you', split: 'Split off by you', autojoin: 'Joined by your rules', autosplit: 'Split off by your rules' };
       (d.channels || []).forEach(function (ch) {
@@ -494,6 +500,7 @@
         var head = el('div', 'adm-ch-head');
         var title = el('div'); title.appendChild(el('strong', null, ch.name));
         var sub = ch.versions.length > 1 ? ch.versions.length + ' versions combined' : 'One version';
+        if (ch.named) sub += ' · named by you (provider: ' + ch.providerName + ')';
         if (ch.splitFrom) sub += ' · split off from ' + ch.splitFrom;
         title.appendChild(el('div', 'soft', sub)); head.appendChild(title);
         var catBox = el('div', 'adm-ch-cat');
@@ -516,6 +523,12 @@
         // Dec 3, 2026 (owner): the page stays where it is (the list too); the bar pinned at the top has a search box.
         else if (!mapView.joining) acts.appendChild(mapBtn('Add a version…', function () { mapView.joining = { id: ch.id, name: ch.name }; showMap(); }));
         if (ch.splitFrom) acts.appendChild(mapBtn('Undo split', function () { mapPost('/api/admin/maps/split', { ch: ch.id, on: false }); }));
+        // Dec 4, 2026 (owner): a channel's name for every account (empty: the provider's name again).
+        acts.appendChild(mapBtn('Rename…', function () {
+          var v = prompt('Name for every account (leave empty for the provider\'s name)', ch.named ? ch.name : ch.providerName);
+          if (v === null) return;
+          mapPost('/api/admin/maps/name', { ch: ch.id, name: v.trim() });
+        }));
         head.appendChild(acts);
         card.appendChild(head);
         var tbl = el('table', 'adm-table adm-ch-versions');

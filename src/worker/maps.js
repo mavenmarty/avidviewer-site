@@ -108,7 +108,7 @@ async function adminMaps(env, user) {
       length(m.data) AS size, (SELECT count(*) FROM playlist_catalogs c WHERE c.map_id = m.id) AS used,
       (SELECT count(DISTINCT c.user_id) FROM playlist_catalogs c WHERE c.map_id = m.id) AS accounts
     FROM channel_maps m ORDER BY m.created_at`).all()).results
-    .map((m) => { let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {} return { ...m, overrides: undefined, fixes: ['cat', 'join', 'split', 'rename'].reduce((n, k) => n + Object.keys(o[k] || {}).length, 0) + (o.order ? 1 : 0) }; });
+    .map((m) => { let o = {}; try { o = JSON.parse(m.overrides || '{}'); } catch {} return { ...m, overrides: undefined, fixes: ['cat', 'join', 'split', 'rename', 'name'].reduce((n, k) => n + Object.keys(o[k] || {}).length, 0) + (o.order ? 1 : 0) }; });
   // Account playlists with a catalog (live channels), to make a map from: biggest first.
   const mine = (await env.DB.prepare(`SELECT a.id, a.name, u.email, c.map_id, json_array_length(c.data, '$.live') AS cats
     FROM account_playlists a JOIN playlist_catalogs c ON c.playlist_id = a.id JOIN users u ON u.id = a.user_id
@@ -201,7 +201,7 @@ async function adminMapView(env, url) {
   const id = clip(url.searchParams.get('id'), 40);
   const q = String(url.searchParams.get('q') || '').trim().toLowerCase().slice(0, 60);
   const inCat = url.searchParams.get('cat');
-  const m = await env.DB.prepare('SELECT id, label, source, data, overrides FROM channel_maps WHERE id = ?1').bind(id).first();
+  const m = await env.DB.prepare('SELECT id, label, source, data, overrides, overrides_prev_note FROM channel_maps WHERE id = ?1').bind(id).first();
   if (!m) return json({ error: 'No such map.' }, 404);
   let map = null, o = {};
   try { map = m.data ? JSON.parse(m.data) : null; } catch {}
@@ -233,7 +233,7 @@ async function adminMapView(env, url) {
   const nm = (k) => names[k]?.name || k;
   const matched = new Set(ids);
   const channels = heads.map((h) => ({
-    id: h, name: nm(h), category: catOf(h), builtCategory: base(h), moved: Boolean(o.cat?.[h]), movedByRules: Boolean(o.auto?.cat?.includes(h)),
+    id: h, name: o.name?.[h] || nm(h), named: Boolean(o.name?.[h]), providerName: nm(h), category: catOf(h), builtCategory: base(h), moved: Boolean(o.cat?.[h]), movedByRules: Boolean(o.auto?.cat?.includes(h)),
     splitFrom: o.split?.[h] ? nm(built(h)) : null,
     versions: (members[h] || [h]).sort((a, b) => (a === h ? -1 : b === h ? 1 : 0)).map((x) => ({
       id: x, name: nm(x), from: names[x]?.from || '', builtCategory: base(x), match: matched.has(x),
@@ -243,7 +243,7 @@ async function adminMapView(env, url) {
   const loose = notInMap.map((k) => ({ id: k, name: nm(k), from: names[k]?.from || '' }));
   const allCats = [...new Set(Object.keys(counts).concat(Object.values(o.cat || {}).map((c) => o.rename?.[c] ?? c)))];
   const categories = orderedCats(allCats, o).map((c) => ({ name: c, count: counts[c] || 0, renamedFrom: Object.keys(o.rename || {}).filter((k) => o.rename[k] === c) }));
-  return json({ id, label: m.label, built: true, categories, channels, loose });
+  return json({ id, label: m.label, built: true, categories, channels, loose, restorable: m.overrides_prev_note || null });
 }
 
 // ---------------------------------------------------------------- suggested fixes (Nov 30, 2026)
@@ -360,7 +360,7 @@ async function changeFixes(env, id, f, ch = null) {
   f(o);
   // A channel the admin fixes by hand is the admin's from now on, not the suggestions'.
   if (ch && o.auto) for (const k of ['cat', 'join', 'split']) if (o.auto[k]) o.auto[k] = o.auto[k].filter((x) => x !== ch);
-  for (const k of ['cat', 'join', 'split', 'rename']) if (o[k] && !Object.keys(o[k]).length) delete o[k];
+  for (const k of ['cat', 'join', 'split', 'rename', 'name']) if (o[k] && !Object.keys(o[k]).length) delete o[k];
   if (o.order && !o.order.length) delete o.order;
   await env.DB.prepare('UPDATE channel_maps SET overrides = ?1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(o), Date.now(), id).run();
   return true;
@@ -399,6 +399,26 @@ async function adminMapSplit(request, env, user, audit) {
   }, ch);
   if (!ok) return json({ error: 'No such map.' }, 404);
   await audit(env, user, 'map.split', null, on ? ch : `${ch} (undone)`);
+  return json({ ok: true });
+}
+
+/** Dec 4, 2026 (owner): names channel [ch] for every account using the map ([name] empty: the provider's name again). */
+async function adminMapName(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40), ch = clip(b?.ch, 120), name = clip(String(b?.name || '').trim(), 80);
+  if (!ch || !(await changeFixes(env, id, (o) => { o.name = o.name || {}; if (name) o.name[ch] = name; else delete o.name[ch]; }))) return json({ error: 'No such map.' }, 404);
+  await audit(env, user, 'map.name', null, `${ch} → ${name || '(provider name)'}`);
+  return json({ ok: true });
+}
+
+/** Dec 4, 2026: puts back the fixes as they were before the last bulk change. */
+async function adminMapRestore(request, env, user, audit) {
+  const b = await body(request);
+  const id = clip(b?.id, 40);
+  const m = await env.DB.prepare('SELECT overrides_prev, overrides_prev_note FROM channel_maps WHERE id = ?1').bind(id).first();
+  if (!m?.overrides_prev) return json({ error: 'Nothing to put back.' }, 400);
+  await env.DB.prepare('UPDATE channel_maps SET overrides = overrides_prev, overrides_prev = NULL, overrides_prev_note = NULL, updated_at = ?1 WHERE id = ?2').bind(Date.now(), id).run();
+  await audit(env, user, 'map.restore', null, `${id}: ${m.overrides_prev_note}`);
   return json({ ok: true });
 }
 
@@ -448,6 +468,8 @@ export async function handleMapsAdmin(request, env, url, user, audit) {
     case '/api/admin/maps/join': return adminMapJoin(request, env, user, audit);
     case '/api/admin/maps/split': return adminMapSplit(request, env, user, audit);
     case '/api/admin/maps/category': return adminMapCategory(request, env, user, audit);
+    case '/api/admin/maps/name': return adminMapName(request, env, user, audit);
+    case '/api/admin/maps/restore': return adminMapRestore(request, env, user, audit);
     case '/api/admin/maps/suggest/apply': return adminMapSuggestApply(request, env, user, audit);
   }
   return null;
@@ -496,7 +518,7 @@ export async function carryFixes(env, pl, oldData, newLive) {
       }
       return out;
     };
-    o.cat = remap(o.cat, false); o.split = remap(o.split, false); o.join = remap(o.join, true);
+    o.cat = remap(o.cat, false); o.split = remap(o.split, false); o.join = remap(o.join, true); o.name = remap(o.name, false);
     if (o.auto) for (const k of ['cat', 'join', 'split']) if (o.auto[k]) o.auto[k] = o.auto[k].map((id) => move(id));
     if (!n) continue;
     await env.DB.prepare('UPDATE channel_maps SET overrides = ?1, want_build = 1, updated_at = ?2 WHERE id = ?3').bind(JSON.stringify(o), Date.now(), m.id).run();
