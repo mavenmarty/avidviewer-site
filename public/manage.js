@@ -1146,6 +1146,7 @@
       ['live', 'movie', 'series'].forEach(function (t) { cats += v.hidden[t].length; kids += v.allowed[t].length; });
       chans += v.channels.length;
     });
+    if (q.kids && !kids) return 'Everything, until you choose what it may watch'; // Dec 3, 2026: read "Everything except 0 categories"
     if (q.kids) return 'Everything except ' + kids + (kids === 1 ? ' category' : ' categories') + (chans ? ', and ' + chans + ' channels' : '');
     if (!cats && !chans) return 'Nothing hidden';
     return cats + (cats === 1 ? ' category' : ' categories') + ', ' + chans + (chans === 1 ? ' channel' : ' channels');

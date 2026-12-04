@@ -189,6 +189,34 @@ async function main() {
   }
 
   await buildGuide();
+  await stampAssets();
+}
+
+/**
+ * Dec 3, 2026: each page's scripts and styles carry a tag from their content (/admin.js?v=1a2b3c4d5e), so a browser
+ * fetches the new file after a deploy instead of keeping an old copy (an iPad showed retired admin tiles).
+ */
+async function stampAssets() {
+  const { createHash } = await import('node:crypto');
+  const tags = new Map();
+  const tag = async (path) => {
+    if (!tags.has(path)) tags.set(path, await readFile(join(OUT, path)).then((b) => createHash('sha1').update(b).digest('hex').slice(0, 10)).catch(() => null));
+    return tags.get(path);
+  };
+  const walk = async (dir) => {
+    for (const e of await readdir(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) { await walk(p); continue; }
+      if (!e.name.endsWith('.html')) continue;
+      const html = await readFile(p, 'utf8');
+      const found = [...html.matchAll(/(src|href)="(\/[^"?#]+\.(?:js|css))"/g)];
+      if (!found.length) continue;
+      let out = html;
+      for (const m of found) { const t = await tag(m[2]); if (t) out = out.split(`${m[1]}="${m[2]}"`).join(`${m[1]}="${m[2]}?v=${t}"`); }
+      await writeFile(p, out);
+    }
+  };
+  await walk(OUT);
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
