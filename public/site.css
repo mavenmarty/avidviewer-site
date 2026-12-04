@@ -96,10 +96,10 @@ p { margin: 0; }
 .bar span { display: block; height: 4px; width: 62%; background: var(--accent); border-radius: 2px; }
 .handoff { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .arrow { color: var(--accent); font-size: 22px; }
-.backups { background: var(--ground); border: 1px solid #3A3029; border-radius: 12px; padding: 4px 14px; }
-.backups div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
-.backups div:last-child { border-bottom: 0; }
-.backups span { color: var(--muted); }
+.linked-tvs { background: var(--ground); border: 1px solid #3A3029; border-radius: 12px; padding: 4px 14px; }
+.linked-tvs div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; font-size: 14px; border-bottom: 1px solid var(--line); }
+.linked-tvs div:last-child { border-bottom: 0; }
+.linked-tvs span { color: var(--muted); }
 .banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 24px 30px; }
 .banner > div { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .banner h3 { font-size: 22px; }
@@ -739,3 +739,15 @@ button.btn-ghost { background: transparent; color: var(--text); }
 #adm-map-joining:not([hidden]) { position: sticky; top: 80px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 0 0 8px; background: #2a2118; border: 1px solid rgba(240,166,60,.45); border-radius: 10px; }
 #adm-join-q { flex: 1 1 200px; padding: 7px 10px; border-radius: 7px; font-size: 14px; }
 #adm-map-where { scroll-margin-top: 170px; }
+
+/* Dec 4, 2026: the landing page's screenshots (made-up sample data) and its tour rows. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.shot { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 18px 40px rgba(0,0,0,0.45); }
+.tour-row { display: flex; flex-wrap: wrap; align-items: center; gap: 48px; }
+.tour-row > :first-child { flex: 1 1 520px; min-width: 0; }
+.tour-row .tour-copy { flex: 1 1 320px; min-width: 0; gap: 14px; }
+.tour-row.flip { flex-direction: row-reverse; }
+.tour-copy h3 { font-size: clamp(26px, 3vw, 34px); line-height: 1.1; }
+.tour-copy p { font-size: 17px; color: var(--soft); max-width: 460px; }
+@media (max-width: 900px) { .tour-row, .tour-row.flip { flex-direction: column; align-items: stretch; gap: 22px; } .tour-row > :first-child, .tour-row .tour-copy { flex: none; } }
+.tour-copy .k { font-size: 13px; font-weight: 600; color: var(--accent); letter-spacing: 0.08em; }
