@@ -1,5 +1,5 @@
 // avidviewer.app: serves the static site and the small /api it needs.
-import { handleAccountApi } from './auth.js';
+import { handleAccountApi, currentUser } from './auth.js';
 import { handleTvApi } from './devices.js';
 import { githubWebhook, reportFormInfo, reportFormSubmit } from './reports.js';
 
@@ -118,6 +118,17 @@ export default {
       return json({ error: 'Not found.' }, 404);
     }
 
+    // Dec 4, 2026 (owner): the user guide and Support are for signed-in accounts. Signed out, they lead to sign-in
+    // and come back after. (Help with signing in itself stays public on /signin/.)
+    if (/^\/(guide|support)(\/|$)/.test(url.pathname)) {
+      if (!(await currentUser(request, env))) {
+        const back = url.pathname + url.search;
+        return new Response(null, { status: 302, headers: { location: '/signin/?next=' + encodeURIComponent(back), 'cache-control': 'no-store' } });
+      }
+      const r = await env.ASSETS.fetch(request);
+      const h = new Headers(r.headers); h.set('cache-control', 'private, no-store');
+      return new Response(r.body, { status: r.status, headers: h });
+    }
     return env.ASSETS.fetch(request);
   },
 };

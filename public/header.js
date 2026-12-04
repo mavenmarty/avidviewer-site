@@ -5,7 +5,10 @@
   fetch('/api/me?brief=1', { credentials: 'same-origin' })
     .then(function (r) { return r.ok ? r.json() : null; })
     .then(function (me) {
-      if (!me || !me.signedIn || !me.name) return;
+      if (!me || !me.signedIn) return;
+      // Dec 4, 2026: the user guide and Support are for signed-in accounts, so their links show only then.
+      document.querySelectorAll('.auth-only').forEach(function (l) { l.hidden = false; });
+      if (!me.name) return;
       a.textContent = me.name;
       a.href = '/playlists/';
       a.title = 'Your account';

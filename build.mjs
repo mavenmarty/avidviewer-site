@@ -44,8 +44,8 @@ ${noindex ? '<meta name="robots" content="noindex, nofollow, noarchive">' : `<li
       <div class="nav-links" id="nav-links">
         <a href="/#features">Features</a>
         <a href="/#devices">Get the app</a>
-        <a href="/guide/"${cur('guide')}>User guide</a>
-        <a href="/support/"${cur('support')}>Support</a>
+        <a href="/guide/"${cur('guide')} class="auth-only" hidden>User guide</a>
+        <a href="/support/"${cur('support')} class="auth-only" hidden>Support</a>
       </div>
       <a class="btn btn-primary" id="hdr-account" href="/signin/"${cur('account')}>Sign up / Sign in</a>
       <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="nav-links"><span aria-hidden="true">☰</span><span class="vh">Menu</span></button>
@@ -58,8 +58,8 @@ ${body}
 <footer class="site-footer">
   <div class="wrap">
     <nav aria-label="Footer">
-      <a href="/guide/">User guide</a>
-      <a href="/support/">Support</a>
+      <a href="/guide/" class="auth-only" hidden>User guide</a>
+      <a href="/support/" class="auth-only" hidden>Support</a>
       <a href="/privacy/">Privacy</a>
       <a href="/terms/">Terms</a>
     </nav>

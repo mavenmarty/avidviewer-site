@@ -751,3 +751,4 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .tour-copy p { font-size: 17px; color: var(--soft); max-width: 460px; }
 @media (max-width: 900px) { .tour-row, .tour-row.flip { flex-direction: column; align-items: stretch; gap: 22px; } .tour-row > :first-child, .tour-row .tour-copy { flex: none; } }
 .tour-copy .k { font-size: 13px; font-weight: 600; color: var(--accent); letter-spacing: 0.08em; }
+.auth-only[hidden] { display: none !important; }
