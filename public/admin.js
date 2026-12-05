@@ -23,7 +23,7 @@
   var ACTIONS = {
     'map.suggest': 'Applied or undid suggested fixes in a shared map',
     'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
-    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
+    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
   var LENGTHS = [['7d', '7 days'], ['1m', '1 month'], ['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['perpetual', 'Perpetual']];
@@ -63,7 +63,7 @@
   function tab(name) {
     document.querySelectorAll('[role=tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b.dataset.tab === name)); });
     document.querySelectorAll('[data-panel]').forEach(function (p) { p.hidden = p.dataset.panel !== name; });
-    ({ dash: loadStats, reports: loadReports, people: loadUsers, audit: loadAudit, news: loadNews, beta: loadBeta, maps: loadMaps })[name]();
+    ({ dash: loadStats, reports: loadReports, people: loadUsers, audit: loadAudit, news: loadNews, beta: loadBeta, maps: loadMaps, msgs: loadMsgs })[name]();
   }
   document.querySelectorAll('[role=tab]').forEach(function (b) { b.addEventListener('click', function () { tab(b.dataset.tab); }); });
 
@@ -734,6 +734,145 @@
     var b = $('adm-rp-sync-now'); b.disabled = true;
     post('/api/admin/bugs/sync', {}).then(function (r) { b.disabled = false; if (r.error) alert(r.error); loadReports(); });
   });
+
+
+  // ---------------------------------------------------------------- messages to the app (Dec 5, 2026)
+  // Drafted here, shown on the TV like "Service expires soon", once on each device of the chosen accounts.
+  var MSG = { id: null, state: null, chosen: {} };   // chosen: account id -> email
+  var MSG_AUD = { all: 'Everyone', reseller: 'Reseller line (8K)', chosen: 'Chosen accounts' };
+  var MSG_STATE = { draft: 'Draft', showing: 'Showing', ended: 'Ended', withdrawn: 'Withdrawn' };
+  var msgActions = null, msgList = [], msgQTimer = null;
+  function msgAud() { var r = document.querySelector('input[name=adm-msg-aud]:checked'); return r ? r.value : 'all'; }
+  function msgSetAud(v) { document.querySelectorAll('input[name=adm-msg-aud]').forEach(function (r) { r.checked = r.value === v; }); $('adm-msg-pick').hidden = v !== 'chosen'; }
+  function msgData() {
+    return { id: MSG.id, title: $('adm-msg-title').value, body: $('adm-msg-body').value, action: $('adm-msg-action').value || null, audience: msgAud(),
+      userIds: Object.keys(MSG.chosen), minVersion: $('adm-msg-ver').value.trim(), days: Number($('adm-msg-days').value || 30) };
+  }
+  function msgCount(input, out, max) { var n = input.value.length; out.textContent = n + ' / ' + max; out.classList.toggle('over', n > max * 0.9); }
+  function msgPreview() {
+    msgCount($('adm-msg-title'), $('adm-msg-title-n'), 60); msgCount($('adm-msg-body'), $('adm-msg-body-n'), 600);
+    $('adm-pv-title').textContent = $('adm-msg-title').value.trim() || $('adm-msg-title').placeholder;
+    $('adm-pv-body').textContent = $('adm-msg-body').value.trim() || $('adm-msg-body').placeholder;
+    var act = $('adm-msg-action').value;
+    $('adm-pv-ok').textContent = act && msgActions ? 'Go to ' + msgActions[act] : 'OK';
+    $('adm-pv-close').hidden = !act;
+  }
+  function msgChosen() {
+    var box = $('adm-msg-chosen'); box.innerHTML = '';
+    var ids = Object.keys(MSG.chosen);
+    $('adm-msg-chosen-n').textContent = ids.length ? plural(ids.length, 'account') + ' chosen' + (MSG.state && MSG.state !== 'draft' ? '.' : ' (choose one to take it out).') : 'No accounts chosen.';
+    ids.forEach(function (id) {
+      var b = el('button', null, MSG.chosen[id] + (MSG.state && MSG.state !== 'draft' ? '' : ' ✕')); b.type = 'button';
+      b.disabled = Boolean(MSG.state && MSG.state !== 'draft');
+      b.addEventListener('click', function () { delete MSG.chosen[id]; msgChosen(); msgSearch(); });
+      box.appendChild(b);
+    });
+  }
+  function msgSearch() {
+    var q = $('adm-msg-q').value.trim(), out = $('adm-msg-results');
+    if (!q) { out.innerHTML = ''; return; }
+    get('/api/admin/users?status=active&q=' + encodeURIComponent(q)).then(function (d) {
+      out.innerHTML = '';
+      (d.users || []).slice(0, 30).forEach(function (u) {
+        var l = el('label'); var c = el('input'); c.type = 'checkbox'; c.checked = Boolean(MSG.chosen[u.id]);
+        c.addEventListener('change', function () { if (c.checked) MSG.chosen[u.id] = u.email; else delete MSG.chosen[u.id]; msgChosen(); });
+        l.appendChild(c); l.appendChild(el('span', null, u.email + ' · ' + plural(u.tvs, 'device'))); out.appendChild(l);
+      });
+      if (!out.children.length) out.appendChild(el('label', 'soft', 'No active account matches.'));
+    });
+  }
+  function msgButtons() {
+    var row = $('adm-msg-btns'); row.innerHTML = '';
+    function b(label, cls, fn) { var x = el('button', 'btn ' + cls, label); x.type = 'button'; x.addEventListener('click', fn); row.appendChild(x); }
+    var sent = MSG.state && MSG.state !== 'draft';
+    if (!sent) { b('Save draft', 'btn-ghost', msgSave); b('Send…', 'btn-primary', msgSend); }
+    if (MSG.state === 'showing') b('Withdraw…', 'btn-danger', msgWithdraw);
+    if (sent) b('Copy to a new draft', 'btn-ghost', function () { MSG.id = null; MSG.state = null; msgLock(false); $('adm-msg-h').textContent = 'New message'; $('adm-msg-state').textContent = 'A copy: change it, then send.'; });
+    if (MSG.state === 'draft') b('Delete draft', 'btn-ghost', function () {
+      if (!confirm('Delete this draft?')) return;
+      post('/api/admin/announcements/delete', { id: MSG.id }).then(function (r) { if (!r._ok) { $('adm-msg-err').textContent = r.error || "That didn't work."; return; } msgClear(); loadMsgs(); });
+    });
+    if (MSG.id || MSG.state) b('New message', 'btn-ghost', function () { msgClear(); });
+  }
+  function msgLock(on) {
+    ['adm-msg-title', 'adm-msg-body', 'adm-msg-action', 'adm-msg-ver', 'adm-msg-days', 'adm-msg-q'].forEach(function (i) { $(i).disabled = on; });
+    document.querySelectorAll('input[name=adm-msg-aud]').forEach(function (r) { r.disabled = on; });
+    if (on) $('adm-msg-results').innerHTML = '';
+    msgChosen(); msgButtons();
+  }
+  function msgClear() {
+    MSG = { id: null, state: null, chosen: {} };
+    $('adm-msg-title').value = ''; $('adm-msg-body').value = ''; $('adm-msg-action').value = ''; $('adm-msg-ver').value = ''; $('adm-msg-days').value = '30'; $('adm-msg-q').value = '';
+    $('adm-msg-h').textContent = 'New message'; $('adm-msg-err').textContent = ''; $('adm-msg-err').className = 'form-msg';
+    $('adm-msg-state').textContent = 'Shown on each device of the accounts you choose, once, the next time the app opens or checks in (within about a minute of starting, then every 10 minutes). It looks like the "Service expires soon" window and closes with OK or Back.';
+    msgSetAud('all'); msgLock(false); msgPreview();
+  }
+  function msgOpen(a) {
+    MSG = { id: a.id, state: a.state, chosen: {} };
+    a.users.forEach(function (u) { MSG.chosen[u.id] = u.email; });
+    $('adm-msg-title').value = a.title; $('adm-msg-body').value = a.body; $('adm-msg-action').value = a.action || '';
+    $('adm-msg-ver').value = a.minVersion || ''; $('adm-msg-days').value = String(a.days || 30); $('adm-msg-err').textContent = '';
+    msgSetAud(a.audience);
+    $('adm-msg-h').textContent = a.state === 'draft' ? 'Draft' : MSG_STATE[a.state] + ': ' + a.title;
+    $('adm-msg-state').textContent = a.state === 'draft'
+      ? 'Saved ' + when(a.updatedAt) + ' by ' + a.createdBy + '. Reaches ' + plural(a.reach.accounts, 'account') + ' (' + plural(a.reach.devices, 'linked device') + ') right now.'
+      : 'Sent ' + when(a.sentAt) + ' by ' + a.sentBy + ' to ' + plural(a.reach.accounts, 'account') + '. Seen on ' + plural(a.seen, 'device') + (a.action ? ', opened on ' + a.opened : '') + '. '
+        + (a.state === 'withdrawn' ? 'Withdrawn ' + when(a.withdrawnAt) + '.' : (a.state === 'ended' ? 'Ended ' : 'Shown until ') + day(a.endsAt) + '.') + ' A sent message can\'t change: withdraw it and send a copy instead.';
+    msgLock(a.state !== 'draft'); msgPreview();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function msgSave() {
+    $('adm-msg-err').className = 'form-msg'; $('adm-msg-err').textContent = 'Saving…';
+    return post('/api/admin/announcements/save', msgData()).then(function (r) {
+      if (!r._ok) { $('adm-msg-err').className = 'form-msg err'; $('adm-msg-err').textContent = r.error || "That didn't work."; return null; }
+      MSG.id = r.id; MSG.state = 'draft'; msgButtons();
+      $('adm-msg-err').textContent = 'Draft saved. It reaches ' + plural(r.reach.accounts, 'account') + ' (' + plural(r.reach.devices, 'linked device') + ') right now.';
+      $('adm-msg-h').textContent = 'Draft';
+      loadMsgs(true);
+      return r;
+    });
+  }
+  function msgSend() {
+    msgSave().then(function (r) {
+      if (!r) return;
+      if (!r.reach.accounts) { $('adm-msg-err').className = 'form-msg err'; $('adm-msg-err').textContent = 'No active account gets this message. Choose who should get it.'; return; }
+      var title = $('adm-msg-title').value.trim();
+      ask('Send “' + title + '”?', 'It shows once on each of ' + plural(r.reach.devices, 'linked device') + ' in ' + plural(r.reach.accounts, 'account') + ' (' + MSG_AUD[msgAud()].toLowerCase() + '), the next time each opens or checks in, for ' + plural(Number($('adm-msg-days').value || 30), 'day') + '. It can be withdrawn but not changed once sent.', false, true, function (reason) {
+        return post('/api/admin/announcements/send', { id: MSG.id, reason: reason }).then(function (x) {
+          if (x._ok) { msgClear(); loadMsgs(); $('adm-msg-err').textContent = 'Sent to ' + plural(x.reach.accounts, 'account') + '.'; }
+          return x;
+        });
+      }, null);
+    });
+  }
+  function msgWithdraw() {
+    ask('Withdraw this message?', 'Devices that haven\'t shown it yet won\'t. Devices that already showed it aren\'t affected.', false, true, function (reason) {
+      return post('/api/admin/announcements/withdraw', { id: MSG.id, reason: reason }).then(function (x) { if (x._ok) { msgClear(); loadMsgs(); } return x; });
+    }, null);
+  }
+  function loadMsgs(keep) {
+    get('/api/admin/announcements').then(function (d) {
+      if (!d._ok) { $('adm-msg-err').className = 'form-msg err'; $('adm-msg-err').textContent = d.error || "Couldn't load the messages."; return; }
+      if (!msgActions) {
+        msgActions = d.actions || {};
+        Object.keys(msgActions).forEach(function (k) { var o = el('option', null, 'Go to ' + msgActions[k]); o.value = k; $('adm-msg-action').appendChild(o); });
+        msgClear();
+      }
+      $('adm-msg-rs').textContent = 'Accounts with a reseller line (8K service) · ' + plural(d.resellerAccounts || 0, 'account');
+      msgList = d.announcements || [];
+      table($('adm-msgs'), ['Title', 'State', 'Who', 'Seen', 'When'], msgList.map(function (a) {
+        var who = a.audience === 'chosen' ? plural(a.users.length, 'account') : MSG_AUD[a.audience];
+        var seen = a.state === 'draft' ? '—' : a.seen + ' of ' + a.reach.devices + (a.action ? ' · ' + a.opened + ' opened' : '');
+        return { cells: [a.title, MSG_STATE[a.state] || a.state, who, seen, when(a.sentAt || a.updatedAt)], onclick: function () { msgOpen(a); } };
+      }));
+      if (!msgList.length) { var tr = el('tr'); var td = el('td', 'soft', 'No messages yet.'); td.colSpan = 5; tr.appendChild(td); $('adm-msgs').appendChild(tr); }
+      if (!keep && MSG.id) { var cur = msgList.filter(function (a) { return a.id === MSG.id; })[0]; if (cur) msgOpen(cur); }
+    });
+  }
+  ['adm-msg-title', 'adm-msg-body'].forEach(function (i) { $(i).addEventListener('input', msgPreview); });
+  $('adm-msg-action').addEventListener('change', msgPreview);
+  document.querySelectorAll('input[name=adm-msg-aud]').forEach(function (r) { r.addEventListener('change', function () { msgSetAud(msgAud()); }); });
+  $('adm-msg-q').addEventListener('input', function () { clearTimeout(msgQTimer); msgQTimer = setTimeout(msgSearch, 250); });
 
   function loadNews() {
     get('/api/admin/launch-news').then(function (d) {

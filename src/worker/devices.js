@@ -14,6 +14,7 @@
 // last seen and app version) and POST /api/tv/signout. Removing a TV on the Account page revokes its token.
 // TV routes take no cookies and no Origin header (they come from the app, not a browser).
 
+import { announcementsFor, tvAnnouncementSeen } from './announcements.js';
 import { tvPostal } from './setup.js';
 import { handlePlaylistTvApi, liveOrderFor } from './playlists.js';
 import { handleProfileTvApi } from './profiles.js';
@@ -191,7 +192,9 @@ async function tvMe(request, env) {
   const liveOrder = await liveOrderFor(env, d.user_id).catch(() => []);
   // Nov 29, 2026: shared channel maps this account's playlists use (a TV with a map's source playlist may be asked to build it).
   const maps = await mapsFor(env, d).catch(() => []);
-  return json({ email: d.email, name: d.name, deviceId: d.id, beta: await betaFor(env, d.id), sendLog: await wantsLog(env, d.id), ...extras, ...(postal ? { postal } : {}), verify, liveOrder, maps });
+  // Dec 5, 2026: messages from the admin view ("New: 8K movies on demand") this device hasn't shown yet.
+  const announcements = await announcementsFor(env, d, version || d.app_version).catch((e) => { console.error('announcements failed', e); return []; });
+  return json({ email: d.email, name: d.name, deviceId: d.id, beta: await betaFor(env, d.id), sendLog: await wantsLog(env, d.id), ...extras, ...(postal ? { postal } : {}), verify, liveOrder, maps, announcements });
 }
 
 // ---------------------------------------------------------------- backups: retired (Dec 3, 2026, owner)
@@ -236,6 +239,7 @@ export async function handleTvApi(request, env, realUrl) {
     const d = await deviceFor(request, env);
     return tvReport(request, env, d && d.status === 'active' ? d : null);
   }
+  if (p === '/api/tv/announcements/seen') return tvAnnouncementSeen(request, env, await deviceFor(request, env));
   if (p === '/api/tv/reports/claim') return tvReportsClaim(request, env, await deviceFor(request, env));
   if (p === '/api/tv/reports/verify' && request.method === 'POST') return tvVerify(request, env, await deviceFor(request, env));
   if (p === '/api/tv/reports/form') {

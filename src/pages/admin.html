@@ -18,6 +18,7 @@
       <button type="button" role="tab" data-tab="people">People</button>
       <button type="button" role="tab" data-tab="audit">Audit log</button>
       <button type="button" role="tab" data-tab="news">Launch news</button>
+      <button type="button" role="tab" data-tab="msgs">Messages</button>
       <button type="button" role="tab" data-tab="beta">Beta</button>
       <button type="button" role="tab" data-tab="maps">Channel maps</button>
     </nav>
@@ -89,6 +90,56 @@
             <p id="adm-map-where" class="soft"></p>
             <p id="adm-map-joining" class="form-msg" role="status" hidden></p>
             <div id="adm-map-chs"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section data-panel="msgs" hidden>
+      <!-- Dec 5, 2026 (owner): news about new features, shown on the TV like "Service expires soon", once on each device. -->
+      <div class="adm-two wide-right">
+        <div class="setup-card">
+          <h2 id="adm-msg-h">New message</h2>
+          <p class="fineprint" id="adm-msg-state">Shown on each device of the accounts you choose, once, the next time the app opens or checks in (within about a minute of starting, then every 10 minutes). It looks like the "Service expires soon" window and closes with OK or Back.</p>
+          <label class="fld">Title<input type="text" id="adm-msg-title" maxlength="60" placeholder="New: 8K movies on demand" autocomplete="off"><span class="fineprint adm-count" id="adm-msg-title-n"></span></label>
+          <label class="fld">Message<textarea id="adm-msg-body" rows="5" maxlength="600" placeholder="Your 8K service now has movies on demand. Find them in Movies › 8K."></textarea><span class="fineprint adm-count" id="adm-msg-body-n"></span></label>
+          <label class="fld">Button<select id="adm-msg-action"><option value="">OK only</option></select></label>
+          <fieldset class="adm-msg-who">
+            <legend>Who gets it</legend>
+            <label><input type="radio" name="adm-msg-aud" value="all" checked> Everyone</label>
+            <label><input type="radio" name="adm-msg-aud" value="reseller"> <span id="adm-msg-rs">Accounts with a reseller line (8K service)</span></label>
+            <label><input type="radio" name="adm-msg-aud" value="chosen"> Accounts I choose</label>
+          </fieldset>
+          <div id="adm-msg-pick" hidden>
+            <div class="adm-search"><input type="search" id="adm-msg-q" placeholder="Search accounts by email" autocomplete="off"></div>
+            <div class="adm-msg-results" id="adm-msg-results"></div>
+            <p class="fineprint" id="adm-msg-chosen-n">No accounts chosen.</p>
+            <div class="adm-chips" id="adm-msg-chosen"></div>
+          </div>
+          <div class="adm-search adm-msg-opts">
+            <label class="fld">Only app version (or newer)<input type="text" id="adm-msg-ver" placeholder="Any" autocomplete="off"></label>
+            <label class="fld">Show for (days)<input type="text" id="adm-msg-days" value="30" inputmode="numeric"></label>
+          </div>
+          <p class="fineprint">A device that checks in after sending still gets it, until the days are up. Set the app version when the feature needs a newer app.</p>
+          <p class="form-msg" id="adm-msg-err" role="status" aria-live="polite"></p>
+          <div class="btn-row" id="adm-msg-btns">
+            <button class="btn btn-ghost" type="button" id="adm-msg-save">Save draft</button>
+            <button class="btn btn-primary" type="button" id="adm-msg-send">Send…</button>
+            <button class="btn btn-ghost" type="button" id="adm-msg-new">New message</button>
+          </div>
+        </div>
+        <div>
+          <div class="setup-card">
+            <h2>On the TV</h2>
+            <div class="tv-msg-stage"><div class="tv-msg" aria-live="polite">
+              <div class="tv-msg-title" id="adm-pv-title">New: 8K movies on demand</div>
+              <div class="tv-msg-body" id="adm-pv-body"></div>
+              <div class="tv-msg-btns"><span class="tv-btn" id="adm-pv-close" hidden>Close</span><span class="tv-btn primary" id="adm-pv-ok">OK</span></div>
+            </div></div>
+          </div>
+          <div class="setup-card" style="margin-top:20px">
+            <h2>Messages</h2>
+            <p class="fineprint">Choose one to see it, edit a draft, or withdraw a sent message. Seen counts devices that showed it; opened counts devices where its button was used.</p>
+            <table class="adm-table clickable" id="adm-msgs"></table>
           </div>
         </div>
       </div>
