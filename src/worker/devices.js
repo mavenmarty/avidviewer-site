@@ -192,7 +192,7 @@ async function tvMe(request, env) {
   const liveOrder = await liveOrderFor(env, d.user_id).catch(() => []);
   // Nov 29, 2026: shared channel maps this account's playlists use (a TV with a map's source playlist may be asked to build it).
   const maps = await mapsFor(env, d).catch(() => []);
-  // Dec 5, 2026: messages from the admin view ("New: 8K movies on demand") this device hasn't shown yet.
+  // Dec 5, 2026: messages from the admin view ("New: movies on demand") this device hasn't shown yet.
   const announcements = await announcementsFor(env, d, version || d.app_version).catch((e) => { console.error('announcements failed', e); return []; });
   return json({ email: d.email, name: d.name, deviceId: d.id, beta: await betaFor(env, d.id), sendLog: await wantsLog(env, d.id), ...extras, ...(postal ? { postal } : {}), verify, liveOrder, maps, announcements });
 }

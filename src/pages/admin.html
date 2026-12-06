@@ -100,13 +100,13 @@
         <div class="setup-card">
           <h2 id="adm-msg-h">New message</h2>
           <p class="fineprint" id="adm-msg-state">Shown on each device of the accounts you choose, once, the next time the app opens or checks in (within about a minute of starting, then every 10 minutes). It looks like the "Service expires soon" window and closes with OK or Back.</p>
-          <label class="fld">Title<input type="text" id="adm-msg-title" maxlength="60" placeholder="New: 8K movies on demand" autocomplete="off"><span class="fineprint adm-count" id="adm-msg-title-n"></span></label>
-          <label class="fld">Message<textarea id="adm-msg-body" rows="5" maxlength="600" placeholder="Your 8K service now has movies on demand. Find them in Movies › 8K."></textarea><span class="fineprint adm-count" id="adm-msg-body-n"></span></label>
+          <label class="fld">Title<input type="text" id="adm-msg-title" maxlength="60" placeholder="New: movies on demand" autocomplete="off"><span class="fineprint adm-count" id="adm-msg-title-n"></span></label>
+          <label class="fld">Message<textarea id="adm-msg-body" rows="5" maxlength="600" placeholder="Your service now has movies on demand. Find them in Movies."></textarea><span class="fineprint adm-count" id="adm-msg-body-n"></span></label>
           <label class="fld">Button<select id="adm-msg-action"><option value="">OK only</option></select></label>
           <fieldset class="adm-msg-who">
             <legend>Who gets it</legend>
             <label><input type="radio" name="adm-msg-aud" value="all" checked> Everyone</label>
-            <label><input type="radio" name="adm-msg-aud" value="reseller"> <span id="adm-msg-rs">Accounts with a reseller line (8K service)</span></label>
+            <label><input type="radio" name="adm-msg-aud" value="reseller"> <span id="adm-msg-rs">Accounts with a reseller line</span></label>
             <label><input type="radio" name="adm-msg-aud" value="chosen"> Accounts I choose</label>
           </fieldset>
           <div id="adm-msg-pick" hidden>
@@ -131,7 +131,7 @@
           <div class="setup-card">
             <h2>On the TV</h2>
             <div class="tv-msg-stage"><div class="tv-msg" aria-live="polite">
-              <div class="tv-msg-title" id="adm-pv-title">New: 8K movies on demand</div>
+              <div class="tv-msg-title" id="adm-pv-title">New: movies on demand</div>
               <div class="tv-msg-body" id="adm-pv-body"></div>
               <div class="tv-msg-btns"><span class="tv-btn" id="adm-pv-close" hidden>Close</span><span class="tv-btn primary" id="adm-pv-ok">OK</span></div>
             </div></div>

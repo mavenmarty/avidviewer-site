@@ -741,7 +741,7 @@
   // ---------------------------------------------------------------- messages to the app (Dec 5, 2026)
   // Drafted here, shown on the TV like "Service expires soon", once on each device of the chosen accounts.
   var MSG = { id: null, state: null, chosen: {} };   // chosen: account id -> email
-  var MSG_AUD = { all: 'Everyone', reseller: 'Reseller line (8K)', chosen: 'Chosen accounts' };
+  var MSG_AUD = { all: 'Everyone', reseller: 'Reseller line', chosen: 'Chosen accounts' };
   var MSG_STATE = { draft: 'Draft', showing: 'Showing', ended: 'Ended', withdrawn: 'Withdrawn' };
   var msgActions = null, msgList = [], msgQTimer = null;
   function msgAud() { var r = document.querySelector('input[name=adm-msg-aud]:checked'); return r ? r.value : 'all'; }
@@ -860,7 +860,7 @@
         Object.keys(msgActions).forEach(function (k) { var o = el('option', null, 'Go to ' + msgActions[k]); o.value = k; $('adm-msg-action').appendChild(o); });
         msgClear();
       }
-      $('adm-msg-rs').textContent = 'Accounts with a reseller line (8K service) · ' + plural(d.resellerAccounts || 0, 'account');
+      $('adm-msg-rs').textContent = 'Accounts with a reseller line · ' + plural(d.resellerAccounts || 0, 'account');
       msgList = d.announcements || [];
       table($('adm-msgs'), ['Title', 'State', 'Who', 'Seen', 'When'], msgList.map(function (a) {
         var who = a.audience === 'chosen' ? plural(a.users.length, 'account') : MSG_AUD[a.audience];

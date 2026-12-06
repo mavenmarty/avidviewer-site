@@ -1,4 +1,4 @@
--- Messages to the app (Dec 5, 2026, owner): "New: 8K movies on demand" and other news, drafted at /admin/ › Messages
+-- Messages to the app (Dec 5, 2026, owner): "New: movies on demand" and other news, drafted at /admin/ › Messages
 -- and shown once on each device of the chosen accounts, in the same kind of window as "Service expires soon".
 CREATE TABLE IF NOT EXISTS announcements (
   id           TEXT PRIMARY KEY,

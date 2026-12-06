@@ -1,4 +1,4 @@
-// Messages to the app (Dec 5, 2026, owner): news about new features ("8K movies on demand are here") drafted in the
+// Messages to the app (Dec 5, 2026, owner): news about new features ("movies on demand are here") drafted in the
 // admin view and shown on the TV in the same kind of window as "Service expires soon", once on each device.
 //
 //   Admin   GET  /api/admin/announcements                  drafts and sent messages, with who they reach and how many saw them
@@ -9,7 +9,7 @@
 //   TV      GET  /api/tv/me  → announcements: [{id, title, body, action}]   unseen messages for this device, oldest first
 //           POST /api/tv/announcements/seen {id, opened}   this device showed it (opened: its button was used)
 //
-// Audiences: everyone ('all'), accounts with a reseller line turned on ('reseller': the 8K service), or accounts chosen
+// Audiences: everyone ('all'), accounts with a reseller line turned on ('reseller'), or accounts chosen
 // one by one ('chosen'). Suspended accounts never get messages. Nothing here knows what anyone watches.
 
 import { json, body, randomToken } from './auth.js';
