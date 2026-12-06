@@ -19,6 +19,7 @@
 //   POST /api/account/vault/key               {credentialId, wrapped}
 // What's being watched is never sent: Watching now has only the playlist, profile, device and start time.
 
+import { addressRewrite } from './reseller.js';
 import { setupStatus } from './setup.js';
 import { json, body, randomToken, sha256hex } from './auth.js';
 import { deviceFor, deviceLimit } from './devices.js';
@@ -323,6 +324,8 @@ export async function manage(env, user) {
       json_array_length(data, '$.movie') AS movie, json_array_length(data, '$.series') AS series FROM playlist_catalogs WHERE user_id = ?1`).bind(uid).all(),
   ]);
   return json({
+    // Dec 5, 2026: provider addresses the website moves to the reseller address when it locks or sends a login.
+    serverRewrite: await addressRewrite(env),
     deviceLimit: await deviceLimit(env, uid),
     devices: devs.results.map((d) => ({
       id: d.id, name: d.name, model: d.model, appVersion: d.app_version, pubkey: d.pubkey || null, managed: Boolean(d.managed_at),

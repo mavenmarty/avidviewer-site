@@ -99,10 +99,11 @@
       var bits = [d.configured ? 'Reseller key set' : 'OFF: RESELLER_API_KEY / RESELLER_API_BASE secrets missing'];
       if (d.reseller) bits.push(d.reseller.error ? d.reseller.error : d.reseller.refused ? 'The panel refused the key: ' + d.reseller.refused : 'Credits: ' + (d.reseller.credits == null ? '?' : d.reseller.credits) + (d.reseller.enabled === false ? ' (reseller account turned off)' : ''));
       bits.push(plural(d.lines || 0, 'confirmed line'));
-      bits.push(d.hosts.length ? 'Addresses: ' + d.hosts.join(', ') : 'No server addresses yet');
+      bits.push(d.hosts.length ? 'Addresses: ' + d.hosts.join(', ') + ((d.aliases || []).length ? ' (moved here: ' + d.aliases.join(', ') + ')' : '') : 'No server addresses yet');
       st.textContent = bits.join(' · ');
       st.className = !d.configured || !d.hosts.length || (d.reseller && (d.reseller.error || d.reseller.refused || (d.reseller.credits != null && Number(d.reseller.credits) < 5))) ? 'adm-warn' : 'soft';
       $('adm-rs-hosts-in').value = d.hosts.join(', ');
+      $('adm-rs-aliases-in').value = (d.aliases || []).join(', ');
       table($('adm-rs-renewals'), ['Account', 'Line', 'Renewal', 'Status', ''], (d.renewals || []).map(function (r) {
         var act = r.status === 'pending' ? 'Cancel' : r.status === 'unknown' ? 'Resolve' : '';
         return { cells: [r.email || '—', r.name || '—', plural(r.months, 'month') + ' · ' + when(r.createdAt), (RSSTATUS[r.status] || r.status) + (r.message && r.status !== 'done' ? ' · ' + r.message : ''), act], onclick: act ? function () {
@@ -113,8 +114,9 @@
   }
   $('adm-rs-hosts').addEventListener('submit', function (e) {
     e.preventDefault();
-    var v = $('adm-rs-hosts-in').value;
-    ask('Save the reseller addresses?', 'Devices check playlists on these addresses with the provider: ' + (v.trim() || '(none)'), false, false, function (reason) { return after(post('/api/admin/reseller/hosts', { hosts: v, reason: reason })); }, null);
+    var v = $('adm-rs-hosts-in').value, al = $('adm-rs-aliases-in').value;
+    var first = v.split(/[\s,]+/).filter(Boolean)[0];
+    ask('Save the reseller addresses?', 'Devices check playlists on these addresses with the provider: ' + (v.trim() || '(none)') + (al.trim() && first ? '. Logins on ' + al.trim() + ' move to ' + first + '.' : ''), false, false, function (reason) { return after(post('/api/admin/reseller/hosts', { hosts: v, aliases: al, reason: reason })); }, null);
   });
 
   // Nov 21, 2026: Add a line to an account: a new one from the panel, or one that already exists there.

@@ -211,9 +211,30 @@
       hk, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   }
   function unb64url(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return unb64(s); }
-  async function lockLogin(login) { return enc(await unlock(), new TextEncoder().encode(JSON.stringify(login))); }
+  // Dec 5, 2026 (owner): a login on one of the provider's other addresses is moved to the reseller address (Admin ›
+  // Dashboard › Reseller lines) when it's locked in the account or sent to a TV. The scheme and port stay.
+  function moveUrl(u, R) {
+    var s = String(u || '').trim(); if (!s) return u;
+    var scheme = /^[a-z]+:\/\//i.test(s), x;
+    try { x = new URL(scheme ? s : 'http://' + s); } catch (e) { return u; }
+    if (R.from.indexOf(x.hostname.toLowerCase()) < 0) return u;
+    x.hostname = R.to;
+    var out = x.toString();
+    if (!scheme) out = out.replace(/^http:\/\//, '');
+    if (!/\/$/.test(s)) out = out.replace(/\/$/, '');
+    return out;
+  }
+  function moveLogin(o) {
+    var R = S && S.serverRewrite;
+    if (!R || !R.to || !R.from || !R.from.length || !o || typeof o !== 'object') return o;
+    var c = Object.assign({}, o);
+    if (c.server) c.server = moveUrl(c.server, R);
+    if (c.m3uUrl) c.m3uUrl = moveUrl(c.m3uUrl, R);
+    return c;
+  }
+  async function lockLogin(login) { return enc(await unlock(), new TextEncoder().encode(JSON.stringify(moveLogin(login)))); }
   async function openLogin(text) { return JSON.parse(new TextDecoder().decode(await dec(await unlock(), text))); }
-  var seal = function (pub, obj) { return window.AvidPlaylists.seal(pub, obj); };
+  var seal = function (pub, obj) { return window.AvidPlaylists.seal(pub, moveLogin(obj)); };
 
   // The account's own key pair (1.15.1): devices lock their logins for its public key; its private key is kept only
   // wrapped with the vault key, so a passkey is needed to open what devices send.

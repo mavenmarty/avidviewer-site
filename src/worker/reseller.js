@@ -33,6 +33,36 @@ export async function hostsFor(env) {
   try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a.filter((h) => typeof h === 'string') : []; } catch { return []; }
 }
 
+/**
+ * Dec 5, 2026 (owner): other addresses the provider gives out for the same lines. A login on one of them is moved to
+ * the first reseller address ("use this one"): new lines from the panel, logins typed on the website, logins sent to
+ * a TV, and (from 1.32.0) any playlist a TV already has.
+ */
+export async function aliasesFor(env) {
+  const v = (await env.DB.prepare("SELECT value FROM site_state WHERE key = 'reseller_aliases'").first())?.value;
+  try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a.filter((h) => typeof h === 'string') : []; } catch { return []; }
+}
+/** {to, from}: the address to use and the ones moved to it; null when there's nothing to move. */
+export async function addressRewrite(env) {
+  const [hosts, from] = await Promise.all([hostsFor(env), aliasesFor(env)]);
+  const to = hosts[0];
+  const f = from.filter((h) => h !== to);
+  return to && f.length ? { to, from: f } : null;
+}
+/** [server] ("http://old.example.com:8080") on [to] when its host is one of [from]; the scheme and port stay. */
+export function moveServer(server, rw) {
+  if (!rw) return server;
+  const s = String(server || '').trim();
+  const scheme = /^[a-z]+:\/\//i.test(s);
+  let u; try { u = new URL(scheme ? s : 'http://' + s); } catch { return server; }
+  if (!rw.from.includes(u.hostname.toLowerCase())) return server;
+  u.hostname = rw.to;
+  let out = u.toString();
+  if (!scheme) out = out.replace(/^http:\/\//, '');
+  if (!s.endsWith('/')) out = out.replace(/\/$/, '');
+  return out;
+}
+
 /** "http://Line.Example.com:8080/" -> "line.example.com". */
 export function hostOf(s) {
   const t = String(s || '').trim().toLowerCase();
@@ -104,6 +134,8 @@ export async function tvMeExtras(env, d, now = Date.now()) {
   if (dev?.reload_requested_at || dev?.check_requested_at) {
     await env.DB.prepare('UPDATE devices SET reload_requested_at = NULL, check_requested_at = NULL WHERE id = ?1').bind(d.id).run();
   }
+  const rw = await addressRewrite(env);
+  if (rw) out.serverAddresses = rw;
   if (configured(env)) {
     const hosts = await hostsFor(env);
     if (hosts.length) {
@@ -268,7 +300,7 @@ export async function adminReseller(env) {
       WHERE r.status IN ('pending', 'running', 'unknown') OR r.created_at > ?1 ORDER BY r.created_at DESC LIMIT 50`
   ).bind(Date.now() - 30 * DAY).all()).results;
   const lines = (await env.DB.prepare('SELECT COUNT(*) AS n FROM reseller_lines').first())?.n || 0;
-  return json({ configured: configured(env), hosts, reseller, lines, renewals: renewals.map((r) => ({ id: r.id, status: r.status, months: r.months, createdAt: r.created_at, doneAt: r.done_at, message: r.message, by: r.requested_by, email: r.email, name: r.name })) });
+  return json({ configured: configured(env), hosts, aliases: await aliasesFor(env), reseller, lines, renewals: renewals.map((r) => ({ id: r.id, status: r.status, months: r.months, createdAt: r.created_at, doneAt: r.done_at, message: r.message, by: r.requested_by, email: r.email, name: r.name })) });
 }
 
 /**
@@ -374,8 +406,13 @@ async function adminHosts(request, env, admin, audit) {
   if (!reason) return json({ error: 'Give a reason (it goes in the audit log).' }, 400);
   const hosts = [...new Set(String(b?.hosts || '').split(/[\s,]+/).map(hostOf).filter(Boolean))].slice(0, 20);
   await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('reseller_hosts', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(JSON.stringify(hosts)).run();
-  await audit(env, admin, 'reseller_hosts', null, hosts.join(', ') || '(none)', reason);
-  return json({ ok: true, hosts });
+  let aliases = await aliasesFor(env);
+  if (b?.aliases != null) {
+    aliases = [...new Set(String(b.aliases).split(/[\s,]+/).map(hostOf).filter((h) => h && !hosts.includes(h)))].slice(0, 20);
+    await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('reseller_aliases', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(JSON.stringify(aliases)).run();
+  }
+  await audit(env, admin, 'reseller_hosts', null, (hosts.join(', ') || '(none)') + (aliases.length ? '; moved to ' + hosts[0] + ': ' + aliases.join(', ') : ''), reason);
+  return json({ ok: true, hosts, aliases });
 }
 
 
@@ -454,11 +491,22 @@ async function adminAddLine(request, env, admin, audit) {
     login = loginFromUrl(r.data.url);
     if (!login) return json({ error: "The line was made, but its playlist link didn't come back. Find it in the panel (note: Avid Viewer " + u.id.slice(0, 8) + ') and use Existing line.' }, 502);
     made = true;
+    // Dec 5, 2026 (owner): new lines use the first reseller address, not the one the panel hands out; the panel's
+    // address is remembered as one to move from (so TVs and the website move it too).
+    const given = hostOf(login.server);
+    if (hosts[0] && given && given !== hosts[0]) {
+      const al = await aliasesFor(env);
+      if (!al.includes(given) && !hosts.includes(given)) {
+        await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('reseller_aliases', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(JSON.stringify([...al, given].slice(0, 20))).run();
+      }
+      login.server = moveServer(login.server, { to: hosts[0], from: [given] });
+    }
   } else if (b?.mode === 'existing') {
     const server = clip(b?.server, 200);
     login = { server: /^[a-z]+:\/\//i.test(server) ? server.replace(/\/+$/, '') : 'http://' + server.replace(/\/+$/, ''), username: clip(b?.username, 200), password: clip(b?.password, 200) };
     if (!hostOf(login.server) || !login.username || !login.password) return json({ error: 'Enter the server, username and password.' }, 400);
   } else return json({ error: 'Choose New line or Existing line.' }, 400);
+  if (b?.mode === 'existing') login.server = moveServer(login.server, await addressRewrite(env));
   if (hosts.length && !hosts.includes(hostOf(login.server)) && b?.mode === 'existing') {
     return json({ error: 'That server is not one of your reseller addresses (Dashboard › Reseller lines).' }, 400);
   }
