@@ -82,6 +82,12 @@
       }
       table($('adm-versions'), ['App version', 'Devices'], (s.versions || []).map(function (v) { return { cells: [v.v, String(v.n)] }; }));
       loadReseller();
+      var pp = s.passkeyProblems || [];
+      $('adm-pk-none').hidden = pp.length > 0;
+      table($('adm-pk'), ['Account', 'When', 'What', 'Why'], pp.map(function (x) {
+        return { cells: [x.email || '—', when(x.at) + (x.browser ? ' · ' + x.browser : ''), x.step === 'unlock' ? 'Unlock' : 'Set-up (' + (x.step || '?') + ')', (x.error || 'error') + (x.message ? ' ' + x.message : '')],
+          onclick: function () { var t = document.querySelector('[data-tab=people]'); if (t) t.click(); loadUser(x.id); } };
+      }));
       var le = s.licensesEnding || [];
       $('adm-ending-none').hidden = le.length > 0;
       table($('adm-ending'), ['Account', 'License', ''], le.map(function (x) {
@@ -104,6 +110,9 @@
       st.className = !d.configured || !d.hosts.length || (d.reseller && (d.reseller.error || d.reseller.refused || (d.reseller.credits != null && Number(d.reseller.credits) < 5))) ? 'adm-warn' : 'soft';
       $('adm-rs-hosts-in').value = d.hosts.join(', ');
       $('adm-rs-aliases-in').value = (d.aliases || []).join(', ');
+      var tr = d.trial || {};
+      $('adm-rs-trial-in').value = tr.params || '';
+      $('adm-rs-trial-state').textContent = tr.params ? '1-day trials today: ' + (tr.today || 0) + ' of ' + (tr.perDay || 10) + ' (Mountain time).' : '1-day trials are off until the trial setting is filled in.';
       table($('adm-rs-renewals'), ['Account', 'Line', 'Renewal', 'Status', ''], (d.renewals || []).map(function (r) {
         var act = r.status === 'pending' ? 'Cancel' : r.status === 'unknown' ? 'Resolve' : '';
         return { cells: [r.email || '—', r.name || '—', plural(r.months, 'month') + ' · ' + when(r.createdAt), (RSSTATUS[r.status] || r.status) + (r.message && r.status !== 'done' ? ' · ' + r.message : ''), act], onclick: act ? function () {
@@ -114,9 +123,9 @@
   }
   $('adm-rs-hosts').addEventListener('submit', function (e) {
     e.preventDefault();
-    var v = $('adm-rs-hosts-in').value, al = $('adm-rs-aliases-in').value;
+    var v = $('adm-rs-hosts-in').value, al = $('adm-rs-aliases-in').value, tri = $('adm-rs-trial-in').value;
     var first = v.split(/[\s,]+/).filter(Boolean)[0];
-    ask('Save the reseller addresses?', 'Devices check playlists on these addresses with the provider: ' + (v.trim() || '(none)') + (al.trim() && first ? '. Logins on ' + al.trim() + ' move to ' + first + '.' : ''), false, false, function (reason) { return after(post('/api/admin/reseller/hosts', { hosts: v, aliases: al, reason: reason })); }, null);
+    ask('Save the reseller addresses?', 'Devices check playlists on these addresses with the provider: ' + (v.trim() || '(none)') + (al.trim() && first ? '. Logins on ' + al.trim() + ' move to ' + first + '.' : ''), false, false, function (reason) { return after(post('/api/admin/reseller/hosts', { hosts: v, aliases: al, trial: tri, reason: reason })); }, null);
   });
 
   // Nov 21, 2026: Add a line to an account: a new one from the panel, or one that already exists there.
@@ -127,8 +136,10 @@
     [['new', 'New line'], ['existing', 'Existing line']].forEach(function (x) { var o = el('option', null, x[1]); o.value = x[0]; mode.appendChild(o); });
     var name = el('input'); name.placeholder = 'Playlist name'; name.value = 'TV'; name.setAttribute('aria-label', 'Playlist name');
     var pack = el('select'); pack.setAttribute('aria-label', 'Package'); pack.appendChild(el('option', null, 'Loading packages…'));
-    var months = el('select'); months.setAttribute('aria-label', 'Months');
+    var months = el('select'); months.setAttribute('aria-label', 'Length');
+    var ot = el('option', null, '1-day trial (no credits)'); ot.value = 'trial'; months.appendChild(ot);
     [1, 3, 6, 12].forEach(function (n) { var o = el('option', null, plural(n, 'month')); o.value = String(n); months.appendChild(o); });
+    months.value = '1';
     var server = el('input'); server.placeholder = 'Server'; server.setAttribute('aria-label', 'Server');
     if (s8.hosts.length) server.value = 'http://' + s8.hosts[0];
     var user = el('input'); user.placeholder = 'Username'; user.setAttribute('aria-label', 'Username'); user.autocomplete = 'off';
@@ -162,13 +173,14 @@
         }, reloadId);
         return;
       }
-      var text = (n ? 'Makes a new ' + months.options[months.selectedIndex].text + ' line (' + ((pack.options[pack.selectedIndex] || {}).text || '?') + ') from your credits' : 'Attaches the line ' + user.value + ' (checked with the provider first)') +
+      var trial = n && months.value === 'trial';
+      var text = (trial ? 'Makes a 1-day trial line (' + ((pack.options[pack.selectedIndex] || {}).text || '?') + '), no credits; the panel allows 10 a day' : n ? 'Makes a new ' + months.options[months.selectedIndex].text + ' line (' + ((pack.options[pack.selectedIndex] || {}).text || '?') + ') from your credits' : 'Attaches the line ' + user.value + ' (checked with the provider first)') +
         ' and puts it in ' + u.email + '’s account as “' + (name.value || 'TV') + '”. ' +
         (s8.accountKey ? 'Its login is locked for their passkey; they choose the profiles.' : 'They have no passkey set up, so its login is locked for each of their linked devices and every profile gets it.');
-      ask(n ? 'Add a new line?' : 'Add this line?', text, false, false, function (reason) {
+      ask(trial ? 'Add a 1-day trial?' : n ? 'Add a new line?' : 'Add this line?', text, false, false, function (reason) {
         var data = { userId: u.id, name: name.value, reason: reason, mode: mode.value };
-        if (n) { data.months = Number(months.value); data.pack = pack.value; } else { data.server = server.value; data.username = user.value; data.password = pass.value; }
-        return post('/api/admin/reseller/add-line', data).then(function (r) { if (r._ok) { shownLogin = { userId: u.id, login: r.login, delivered: r.delivered, devices: r.devices }; pass.value = ''; } return r; });
+        if (n) { data.months = trial ? 'trial' : Number(months.value); data.pack = pack.value; } else { data.server = server.value; data.username = user.value; data.password = pass.value; }
+        return post('/api/admin/reseller/add-line', data).then(function (r) { if (r._ok) { shownLogin = { userId: u.id, login: r.login, delivered: r.delivered, devices: r.devices, warning: r.warning }; pass.value = ''; } return r; });
       }, reloadId);
     });
     return f;
@@ -243,6 +255,7 @@
           [['Server', shownLogin.login.server], ['Username', shownLogin.login.username], ['Password', shownLogin.login.password], ['M3U link', shownLogin.login.m3u]]
             .forEach(function (x) { var p = el('p', 'mono'); p.appendChild(el('strong', null, x[0] + ': ')); p.appendChild(document.createTextNode(x[1])); lg.appendChild(p); });
           lg.appendChild(el('p', 'fineprint', shownLogin.delivered === 'account' ? 'It\u2019s in their account, locked for their passkey: their Playlists page keeps it the next time they unlock, and they choose the profiles.' : 'Sent to ' + plural(shownLogin.devices, 'linked device') + ' (every profile has it; they can change that on their Playlists page).'));
+          if (shownLogin.warning) lg.appendChild(el('p', 'adm-warn', shownLogin.warning));
           box.appendChild(lg); shownLogin = null;
         }
         if (s8.on) box.appendChild(addLineForm(u, s8, id));
@@ -250,7 +263,7 @@
         s8.lines.forEach(function (l) {
           var li = el('li');
           var ended = l.expiresAt && l.expiresAt <= Date.now();
-          li.appendChild(el('span', !l.enabled || ended ? 'adm-warn' : null, (l.name || 'line') + ': ' + (!l.enabled ? 'turned off' : ended ? 'ended ' + day(l.expiresAt) : l.expiresAt ? 'until ' + day(l.expiresAt) : 'active')));
+          li.appendChild(el('span', !l.enabled || ended ? 'adm-warn' : null, (l.name || 'line') + (l.trial ? ' (1-day trial)' : '') + ': ' + (!l.enabled ? 'turned off' : ended ? 'ended ' + day(l.expiresAt) : l.expiresAt ? 'until ' + day(l.expiresAt) : 'active')));
           li.appendChild(el('span', 'soft', 'line ' + l.lineId + ' · checked ' + when(l.checkedAt)));
           // Where it stands: the account's playlist, its profiles, and each device it goes to through them.
           var where = el('div', 'adm-line-where');
@@ -324,7 +337,7 @@
       box.appendChild(ss);
       box.appendChild(el('p', 'soft', 'Passkeys: ' + (d.passkeys.length ? d.passkeys.map(function (p) { return p.name; }).join(', ') : 'none')));
       (d.passkeyFailures || []).forEach(function (f) {
-        box.appendChild(el('p', 'soft', 'Passkey set-up failed ' + new Date(f.at).toLocaleString() + ' · ' + (f.browser || 'a browser') + ' · ' + (f.step || '') + ': ' + (f.error || 'error') + (f.message ? ' (' + f.message + ')' : '')));
+        box.appendChild(el('p', 'soft', (f.step === 'unlock' ? 'Passkey unlock failed ' : 'Passkey set-up failed ') + new Date(f.at).toLocaleString() + ' · ' + (f.browser || 'a browser') + ' · ' + (f.step || '') + ': ' + (f.error || 'error') + (f.message ? ' (' + f.message + ')' : '')));
       });
 
       // Nov 28, 2026 (owner): every report this account's devices sent, and the bugs they're on.

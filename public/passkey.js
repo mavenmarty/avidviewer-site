@@ -175,5 +175,5 @@
     catch (e) { return Promise.resolve(false); }
   }
 
-  window.AvidPasskey = { keepReady: keepReady, options: options, fromTap: fromTap, explain: explain, report: report, register: register, iOS: iOS, inApp: inApp, builtInSoon: builtInSoon, IN_APP: IN_APP };
+  window.AvidPasskey = { keepReady: keepReady, options: options, fromTap: fromTap, explain: explain, report: report, caps: capsText, register: register, iOS: iOS, inApp: inApp, builtInSoon: builtInSoon, IN_APP: IN_APP };
 })();

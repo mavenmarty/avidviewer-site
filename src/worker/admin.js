@@ -56,8 +56,12 @@ async function stats(env) {
   const daily = (await env.DB.prepare(
     'SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS n FROM users WHERE created_at > ?1 GROUP BY day ORDER BY day'
   ).bind(iso(now - 30 * DAY)).all()).results;
+  // Dec 6, 2026 (owner): passkey set-ups and unlocks that failed in the last 7 days, any account.
+  const passkeyProblems = (await env.DB.prepare(
+    'SELECT f.user_id, u.email, f.at, f.browser, f.step, f.error, f.message FROM passkey_failures f LEFT JOIN users u ON u.id = f.user_id WHERE f.at > ?1 ORDER BY f.at DESC LIMIT 15'
+  ).bind(now - 7 * DAY).all().catch(() => ({ results: [] }))).results.map((f) => ({ id: f.user_id, email: f.email, at: f.at, browser: f.browser, step: f.step, error: f.error, message: f.message }));
   const licensesEnding = (await endingSoon(env, now)).map((x) => ({ id: x.id, email: x.email, status: x.status, kind: x.kind, endsAt: x.endsAt }));
-  return json({ users, new7, new30, active7, suspended, tvs, tvs7, passkeys, playlists, playlistsWaiting, launchNews, versions, daily, licensesEnding });
+  return json({ users, new7, new30, active7, suspended, tvs, tvs7, passkeys, playlists, playlistsWaiting, launchNews, versions, daily, licensesEnding, passkeyProblems });
 }
 
 async function users(env, url) {

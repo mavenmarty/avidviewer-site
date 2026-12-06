@@ -106,6 +106,7 @@
     nopasskey: 'Keeping logins in your account needs a passkey. Add one on your Account page (Passkeys), then try again.',
     cancelled: 'The passkey was cancelled, so the login wasn\'t unlocked. If your browser said there\'s no passkey on this device, use the device where you made it, or add one here: Account › Passkeys › Add a passkey.',
     noprf: 'This passkey can\'t keep logins locked (your browser or password manager doesn\'t support it yet). Try another browser, or type the login again when you add a device.',
+    wronglock: 'Your passkey answered, but it didn\'t open the lock on your logins. Try again; if it keeps happening, use the passkey you made when you first saved a playlist, or contact support.',
     other: 'Your logins are locked with a different passkey, and it wasn\'t used. Try again and choose that passkey when your browser asks (for a passkey saved on an iPhone or Mac, choose “Use a phone or tablet” and scan the code with your iPhone).',
   };
   /** Makes the account's first passkey (Nov 17: an account without one only got the browser's "no passkey on this
@@ -124,7 +125,7 @@
       resp = await (P ? P.register(WA, o.options, 'playlists', 'Create your passkey', 'Your logins are kept locked with a passkey. Your browser asks you to save one for avidviewer.app next (Face ID, fingerprint or your device code).', 'Create passkey') : start());
     }
     catch (e) {
-      if (P) { if (!e.reported) P.report('playlists', e); var x = VaultError('explained'); x.message = P.explain(e); throw x; }
+      if (P) { if (!e.reported) P.report('playlists', e); var x = VaultError('explained'); x.message = P.explain(e); x.reported = true; throw x; }
       throw VaultError(e && e.name === 'InvalidStateError' ? 'other' : 'cancelled');
     }
     var v = await post('/api/passkeys/register/verify', { challengeId: o.challengeId, response: resp });
@@ -133,12 +134,35 @@
     say('Passkey created. Now confirm it once more to lock your logins with it.');
     return resp.plain ? resp.id : null;
   }
-  /** Unlocks the vault with a passkey (made the first time). */
+  /**
+   * Dec 6, 2026 (owner): an unlock that fails is noted for Admin › People › the account (passkey_failures, kept 30
+   * days): which step, why (cancelled, no PRF, another passkey, the lock wouldn't open…), how quickly the browser
+   * refused, and how many passkeys and locks the account has. Never a key, a credential or what was being unlocked.
+   */
+  var UN = { step: '', match: '' };
   async function unlock(only) {
     if (V) return V;
+    UN = { step: 'start', match: '' };
+    try { return await unlockOnce(only); }
+    catch (e) {
+      if (!(e && e.reported)) {
+        var P = window.AvidPasskey, c = e && e.cause;
+        var how = '[' + UN.step + (UN.match ? ' · ' + UN.match : '') + ' · locks ' + ((S.vault || []).length) + ' · passkeys ' + (S.passkeys || 0)
+          + (c && typeof c.ms === 'number' ? ' · refused after ' + c.ms + ' ms' : '') + (P && P.caps ? ' · ' + P.caps() : '') + '] ';
+        var name = (e && e.code) || (c && c.name) || (e && e.name) || 'Error';
+        post('/api/passkeys/register/failed', { step: 'unlock', error: String(name) + (c && c.name && c.name !== name ? ' (' + c.name + ')' : ''),
+          message: (how + String((c && c.message) || (e && e.code && e.code !== 'explained' ? '' : (e && e.message)) || '')).slice(0, 300) }).catch(function () {});
+      }
+      throw e;
+    }
+  }
+  function withCause(err, cause) { try { err.cause = cause; } catch (x) {} return err; }
+  /** Unlocks the vault with a passkey (made the first time). */
+  async function unlockOnce(only) {
     if (!window.PublicKeyCredential || !navigator.credentials) throw VaultError('nopasskey');
     var made = false;
-    if (!S.passkeys) { only = await createPasskey(); made = true; }
+    if (!S.passkeys) { UN.step = 'create'; only = await createPasskey(); made = true; }
+    UN.step = made ? 'confirm new' : 'ask';
     var salt = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('avidviewer-vault-prf:v1')));
     var cred;
     var P = window.AvidPasskey;
@@ -156,19 +180,24 @@
     } catch (e) {
       if (P && made) P.report('confirm', e);
       // Refused before anything could be shown: say why, not "cancelled".
-      if (P && e && e.name === 'NotAllowedError' && typeof e.ms === 'number' && e.ms < 1500) { var q = VaultError('explained'); q.message = P.explain(e); throw q; }
-      throw VaultError(e && e.name === 'NotAllowedError' ? 'cancelled' : 'nopasskey');
+      if (P && e && e.name === 'NotAllowedError' && typeof e.ms === 'number' && e.ms < 1500) { var q = withCause(VaultError('explained'), e); q.message = P.explain(e); q.reported = made; throw q; }
+      var qq = withCause(VaultError(e && e.name === 'NotAllowedError' ? 'cancelled' : 'nopasskey'), e); qq.reported = made; throw qq;
     }
     var res = cred && cred.getClientExtensionResults ? cred.getClientExtensionResults() : {};
     var out = res && res.prf && res.prf.results && res.prf.results.first;
+    UN.step = 'prf';
     if (!out) throw VaultError('noprf');
     var kek = await kekFrom(out);
     var row = S.vault.find(function (k) { return k.credentialId === cred.id; });
+    UN.match = row ? 'passkey has a lock' : S.vault.length ? 'passkey has no lock' : 'first lock';
     if (row) {
-      V = await aesKey(await dec(kek, row.wrapped), ['encrypt', 'decrypt']);
+      UN.step = 'open lock';
+      try { V = await aesKey(await dec(kek, row.wrapped), ['encrypt', 'decrypt']); }
+      catch (e) { throw withCause(VaultError('wronglock'), e); }
     } else if (!S.vault.length) {
       var raw = crypto.getRandomValues(new Uint8Array(32));
       var wrapped = await enc(kek, raw);
+      UN.step = 'save first lock';
       var r = await post('/api/account/vault/key', { credentialId: cred.id, wrapped: wrapped });
       if (!r._ok) throw new Error(r.error || 'The key couldn\'t be saved.');
       S.vault.push({ credentialId: cred.id, wrapped: wrapped });
@@ -187,14 +216,18 @@
         } });
       };
       var cred2;
+      UN.step = 'ask other passkey';
       try {
         cred2 = await (P ? P.fromTap('Add this passkey to your locked logins', 'Your logins are locked with your passkey ' + which + '. Use it once now and this passkey opens them too from now on. If it\'s saved on your iPhone or Mac and you\'re on another computer, choose “Use a phone or tablet” and scan the code with your iPhone.', 'Use my other passkey', ask2, true) : ask2());
-      } catch (e) { throw VaultError('other'); }
+      } catch (e) { throw withCause(VaultError('other'), e); }
       var res2 = cred2 && cred2.getClientExtensionResults ? cred2.getClientExtensionResults() : {};
       var out2 = res2 && res2.prf && res2.prf.results && res2.prf.results.first;
       var row2 = cred2 && S.vault.find(function (k) { return k.credentialId === cred2.id; });
       if (!out2 || !row2) throw VaultError(out2 ? 'other' : 'noprf');
-      var raw2 = await dec(await kekFrom(out2), row2.wrapped);
+      UN.step = 'open other lock';
+      var raw2;
+      try { raw2 = await dec(await kekFrom(out2), row2.wrapped); } catch (e) { throw withCause(VaultError('wronglock'), e); }
+      UN.step = 'save second lock';
       var wrapped2 = await enc(kek, raw2);
       var r2 = await post('/api/account/vault/key', { credentialId: cred.id, wrapped: wrapped2 });
       if (!r2._ok) throw new Error(r2.error || 'The key couldn\'t be saved.');
