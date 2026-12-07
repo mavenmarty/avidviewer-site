@@ -45,6 +45,7 @@ ${noindex ? '<meta name="robots" content="noindex, nofollow, noarchive">' : `<li
         <a href="/#features">Features</a>
         <a href="/#devices">Get the app</a>
         <a href="/guide/"${cur('guide')} class="auth-only" hidden>User guide</a>
+        <a href="/tools/"${cur('tools')} class="auth-only" hidden>Tools</a>
         <a href="/support/"${cur('support')} class="auth-only" hidden>Support</a>
       </div>
       <a class="btn btn-primary" id="hdr-account" href="/signin/"${cur('account')}>Sign up / Sign in</a>
@@ -59,6 +60,7 @@ ${body}
   <div class="wrap">
     <nav aria-label="Footer">
       <a href="/guide/" class="auth-only" hidden>User guide</a>
+      <a href="/tools/" class="auth-only" hidden>Tools</a>
       <a href="/support/" class="auth-only" hidden>Support</a>
       <a href="/privacy/">Privacy</a>
       <a href="/terms/">Terms</a>
@@ -162,6 +164,36 @@ async function buildGuide() {
   console.log(`guide: ${toc.length} headings, ${imgs.length} images${v ? `, version ${v}` : ''}`);
 }
 
+/**
+ * Dec 7, 2026 (owner): /tools/, help with recommended and supplemental tools (EPGenius, Homestead to start). One
+ * Markdown file per tool in src/tools/ (see its README), so a new tool is a new file. Signed-in only, like the guide.
+ */
+async function buildTools() {
+  const tools = [];
+  for (const f of (await readdir('src/tools')).sort()) {
+    if (!f.endsWith('.md') || f.startsWith('_') || f === 'README.md') continue;
+    const { meta, body } = readMeta(await readFile(join('src/tools', f), 'utf8'));
+    tools.push({ id: basename(f, '.md'), ...meta, body });
+  }
+  tools.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || a.title.localeCompare(b.title));
+  const cards = tools.map((t) => `<a class="tool-card" href="#${t.id}"><strong>${esc(t.title)}</strong>${t.for ? `<span class="tool-for">${esc(t.for)}</span>` : ''}<span>${esc(t.summary || '')}</span></a>`).join('\n');
+  const sections = tools.map((t) => {
+    const html = makeMarked([]).parse(t.body.replace(/^(#{2,5}) /gm, '#$1 ')).replace(/<h3 id="/g, `<h3 id="${t.id}-`);
+    return `<section class="tool" id="${t.id}"><h2>${esc(t.title)}</h2>${t.for ? `<p class="tool-for">For: ${esc(t.for)}</p>` : ''}${html}<p class="soft"><a href="#top">Back to the list of tools</a></p></section>`;
+  }).join('\n');
+  await writePage('tools', layout({
+    title: 'Tools — Avid Viewer',
+    description: 'Help setting up recommended tools that work alongside Avid Viewer.',
+    nav: 'tools', path: '/tools/',
+    body: `<div class="wrap" id="top">
+<header class="page-head"><h1>Tools</h1><p>Free tools from other projects that work well alongside Avid Viewer. None is required, and none is made or supported by Avid Viewer; each adds something the app can't do on its own.</p></header>
+<div class="tool-cards">${cards}</div>
+<article class="prose tools">${sections}</article>
+</div>`,
+  }));
+  console.log(`tools: ${tools.map((t) => t.id).join(', ')}`);
+}
+
 async function main() {
   await rm(OUT, { recursive: true, force: true });
   await cp('public', OUT, { recursive: true });
@@ -189,6 +221,7 @@ async function main() {
   }
 
   await buildGuide();
+  await buildTools();
   await stampAssets();
 }
 
