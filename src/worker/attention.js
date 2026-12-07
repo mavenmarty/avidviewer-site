@@ -9,7 +9,7 @@
 // level: "error" (something failed), "warn" (waiting on the owner or a device), "info" (worth knowing).
 
 import { json, body } from './auth.js';
-import { setupAttention } from './setup.js';
+import { setupAttention, SETUP_KEY } from './setup.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -152,6 +152,12 @@ export async function attention(env, user) {
   const order = { error: 0, warn: 1, info: 2 };
   items.sort((a, b) => order[a.level] - order[b.level]);
   const gone = new Set((await env.DB.prepare('SELECT key FROM attention_dismissed WHERE user_id = ?1').bind(uid).all()).results.map((r) => r.key));
+  // Dec 7, 2026: "Finish setting up" was dismissed under keys that named the steps left ("setup:sees,area"). Carry such a
+  // dismissal over to the item's one key, so people who already dismissed it aren't shown it again.
+  if (!gone.has(SETUP_KEY) && [...gone].some((k) => /^setup:(profiles|sees|area|discover)(,|$)/.test(k))) {
+    await env.DB.prepare('INSERT OR REPLACE INTO attention_dismissed (user_id, key, dismissed_at) VALUES (?1, ?2, ?3)').bind(uid, SETUP_KEY, Date.now()).run();
+    gone.add(SETUP_KEY);
+  }
   // Dismissals of items that no longer exist are forgotten.
   const live = new Set(items.map((i) => i.key));
   const stale = [...gone].filter((k) => !live.has(k));
