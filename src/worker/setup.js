@@ -10,6 +10,7 @@ import { json, body } from './auth.js';
 
 export const OPTIONAL = ['profiles', 'sees', 'area', 'discover'];
 const NAMES = { profiles: 'Who’s watching', sees: 'What each profile sees', area: 'Your area and favorites', discover: 'Discover' };
+export const SETUP_KEY = 'setup:optional';
 const POSTAL = /^[A-Za-z0-9][A-Za-z0-9 -]{1,9}$/;
 
 function parse(text) {
@@ -20,7 +21,7 @@ function parse(text) {
 export async function setupStatus(env, uid) {
   const u = await env.DB.prepare('SELECT setup, postal_code, postal_at FROM users WHERE id = ?1').bind(uid).first();
   const s = parse(u?.setup) || {};
-  const [profiles, vis, secret, disc, vault, devs, pls] = await Promise.all([
+  const [profiles, vis, secret, disc, vault, devs, pls, lists] = await Promise.all([
     env.DB.prepare('SELECT COUNT(*) AS n FROM profiles WHERE user_id = ?1').bind(uid).first(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM profile_visibility WHERE user_id = ?1').bind(uid).first(),
     env.DB.prepare('SELECT tmdb IS NOT NULL AS has FROM account_secrets WHERE user_id = ?1').bind(uid).first().catch(() => null),
@@ -28,12 +29,17 @@ export async function setupStatus(env, uid) {
     env.DB.prepare('SELECT COUNT(*) AS n FROM vault_keys WHERE user_id = ?1').bind(uid).first(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM devices WHERE user_id = ?1 AND revoked_at IS NULL').bind(uid).first(),
     env.DB.prepare('SELECT COUNT(*) AS n FROM account_playlists WHERE user_id = ?1 AND removing = 0').bind(uid).first(),
+    // Dec 7, 2026: favorites starred on a TV sync here, so they count toward Your area and favorites.
+    env.DB.prepare('SELECT data FROM profile_lists WHERE user_id = ?1').bind(uid).all().catch(() => null),
   ]);
+  const hasFavorites = (lists?.results || []).some((r) => {
+    try { const d = JSON.parse(r.data || 'null'); return Array.isArray(d?.favorites) && d.favorites.length > 0; } catch { return false; }
+  });
   const doneFlag = s.done && typeof s.done === 'object' ? s.done : {};
   const done = {
     profiles: Boolean(doneFlag.profiles) || (profiles?.n || 0) > 1,
     sees: Boolean(doneFlag.sees) || (vis?.n || 0) > 0,
-    area: Boolean(doneFlag.area) || Boolean(u?.postal_code),
+    area: Boolean(doneFlag.area) || Boolean(u?.postal_code) || hasFavorites,
     discover: Boolean(doneFlag.discover) || Boolean(secret?.has) || (disc?.n || 0) > 0,
   };
   return {
@@ -88,7 +94,9 @@ export async function setupAttention(env, uid) {
       actions: [{ label: 'Set up with passkey', href: '/start/#passkey' }] });
   }
   if (s.left.length) {
-    out.push({ key: 'setup:' + s.left.join(','), level: 'info', tab: 'playlists', title: 'Finish setting up',
+    // One key for the whole item (Dec 7, 2026): it used to name the steps left, so finishing any step gave it a new key
+    // and a dismissed reminder came back. Dismissed now means dismissed until every step is done.
+    out.push({ key: SETUP_KEY, level: 'info', tab: 'playlists', title: 'Finish setting up',
       detail: `${s.left.length} of 4 left: ${s.left.map((k) => s.names[k]).join(', ')}. All optional; dismiss this if you don’t need them.`,
       actions: [{ label: 'Continue setup', href: '/start/#yours' }] });
   }
