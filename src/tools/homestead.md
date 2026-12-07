@@ -1,6 +1,12 @@
-<!-- {"title": "Homestead", "order": 20, "summary": "A cleaner home screen for Fire TV: no ad rows, Amazon's extra apps switched off, all from the remote.", "for": "Fire TV"} -->
+<!-- {"title": "Homestead", "order": 20, "summary": "A cleaner home screen for Fire TV: no ad rows, Amazon's extra apps switched off, all from the remote.", "for": "Fire TV", "benefit": "Home opens a plain app list with Avid Viewer in it instead of Amazon's ad rows, and Amazon's background apps stop competing with Avid Viewer for memory."} -->
 
 [Homestead](https://github.com/Sarg338/Homestead) is a free, open-source home screen for Fire TV, made by a separate project. It replaces Amazon's home screen with a plain list of your apps, without the ad rows, and can switch off Amazon's extra apps and tracking. Everything is done with the remote; no computer is needed.
+
+## With Avid Viewer
+
+- **Straight to Avid Viewer.** Press **Home** and you get a plain list of your apps, Avid Viewer included, instead of rows of Amazon ads and suggestions.
+- **More memory for video.** Fire TV Sticks have about 1–2 GB of memory, and Amazon's own apps keep running in the background. Switching them off leaves more for Avid Viewer, which helps the guide, the preview and playback run smoothly, and makes it less likely that Fire TV closes Avid Viewer to free memory.
+- **Fewer interruptions.** No autoplaying previews on the home screen, and fewer Amazon apps waking up while you watch.
 
 ## Before you start
 

@@ -1,13 +1,15 @@
-<!-- {"title": "TMDB", "order": 5, "summary": "A free key from The Movie Database turns on Discover, genres, ratings, artwork and title details in Avid Viewer.", "for": "Every Avid Viewer device"} -->
+<!-- {"title": "TMDB", "order": 5, "summary": "A free key from The Movie Database turns on Discover, genres, ratings, artwork and title details in Avid Viewer.", "for": "Every Avid Viewer device", "benefit": "Turns on Discover, genre lists with Top rated, artwork, ratings and full title pages. Without it, Movies and Series show only the provider's categories and pictures."} -->
 
-[TMDB](https://www.themoviedb.org) (The Movie Database) is a free, community-built database of movies and TV shows. Avid Viewer uses it, with a free key of your own, for:
+[TMDB](https://www.themoviedb.org) (The Movie Database) is a free, community-built database of movies and TV shows. Avid Viewer uses it with a free key of your own. Kids profiles never use TMDB, and one key covers your whole account and every TV on it.
 
-- **Discover:** trending, new and in-theater titles, and where to watch them.
-- **Movies and Series by genre:** Trending this week, Top rated and the genres, in place of the provider's categories.
-- **Artwork and details:** the large pictures, descriptions, TMDB ratings and content ratings (PG, TV-14…) on title pages.
-- **Rating titles** on TMDB, with each profile's own TMDB account (optional, see the end).
+## With Avid Viewer
 
-Kids profiles never use TMDB. One key covers your whole account and every TV on it.
+| Without a TMDB key | With a TMDB key |
+|---|---|
+| No Discover screen | **Discover**: trending, new and in-theater titles, each marked **▶ On your provider** when your playlists have it, and where else to watch it |
+| Movies and Series in the provider's categories, often hundreds of them | **Trending this week, Top rated and the genres** (Action, Comedy…), with copies of the same film shown once |
+| The provider's small pictures and short text | **Full-screen artwork**, descriptions, TMDB ratings with votes, and content ratings (PG, TV-14…) on every title page |
+| | **Rate titles** on TMDB from the TV with each profile's own account |
 
 ## Get a key (about 5 minutes)
 

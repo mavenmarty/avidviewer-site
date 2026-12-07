@@ -1,6 +1,15 @@
-<!-- {"title": "EPGenius", "order": 10, "summary": "A cleaned-up playlist from your own login: trimmed to useful channels, sorted into categories, with logos and a better TV guide.", "for": "Any playlist service with an Xtream login or M3U link"} -->
+<!-- {"title": "EPGenius", "order": 10, "summary": "A cleaned-up playlist from your own login: trimmed to useful channels, sorted into categories, with logos and a better TV guide.", "for": "Any playlist service with an Xtream login or M3U link", "benefit": "A smaller, tidier channel list loads faster on Fire TV Sticks and gives the TV Guide, Search and Sports cleaner channels, logos and listings to work with."} -->
 
 [EPGenius](https://epgenius.org) is a free community service, separate from Avid Viewer. It takes the login from your TV service and makes a tidier playlist from it: volunteers curate each list, trimming it to useful channels, sorting them into categories, adding logos and fixing the TV guide. The playlist is saved to your Google Drive and kept up to date, so you set it up once and add it to Avid Viewer as an **M3U link**.
+
+## With Avid Viewer
+
+Avid Viewer shows the channels and guide your playlist gives it. Many services send tens of thousands of channels, with repeats, other countries and no listings. A curated EPGenius list gives Avid Viewer less to load and better information to work with:
+
+- **Quicker on smaller devices.** Fewer channels to download, store and search means faster start-ups and guide updates, and less memory used on Fire TV Sticks.
+- **A TV Guide that reads well.** Channels arrive in sensible categories with logos, so there's less to hide or rename in each profile.
+- **More listings.** Channels come matched to a TV guide, so the TV Guide, Search and **Sports › Where to watch** (which looks for games in the listings) find more programmes.
+- **Set once, kept up to date.** The list updates in your Google Drive and your TVs pick it up on their normal refresh, with nothing to change in Avid Viewer.
 
 ## What you need
 

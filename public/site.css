@@ -789,3 +789,7 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .prose.tools { max-width: 760px; padding-bottom: 80px; }
 .prose.tools .tool { padding-top: 24px; border-top: 1px solid var(--line, rgba(255,255,255,.12)); margin-top: 24px; scroll-margin-top: 80px; }
 .prose.tools .tool:first-child { border-top: 0; margin-top: 0; }
+.tool-card .tool-benefit, .prose.tools .tool-benefit { color: var(--text, inherit); font-size: 14px; border-left: 3px solid var(--accent-hi); padding: 4px 0 4px 10px; }
+.prose.tools .tool-benefit { font-size: 16px; margin: 8px 0 16px; }
+.prose.tools table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.prose.tools th, .prose.tools td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line, rgba(255,255,255,.12)); }

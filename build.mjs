@@ -173,13 +173,14 @@ async function buildTools() {
   for (const f of (await readdir('src/tools')).sort()) {
     if (!f.endsWith('.md') || f.startsWith('_') || f === 'README.md') continue;
     const { meta, body } = readMeta(await readFile(join('src/tools', f), 'utf8'));
+    if (!meta.benefit) console.warn(`tools: ${f} has no "benefit" (what it adds to Avid Viewer, shown on its card)`);
     tools.push({ id: basename(f, '.md'), ...meta, body });
   }
   tools.sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || a.title.localeCompare(b.title));
-  const cards = tools.map((t) => `<a class="tool-card" href="#${t.id}"><strong>${esc(t.title)}</strong>${t.for ? `<span class="tool-for">${esc(t.for)}</span>` : ''}<span>${esc(t.summary || '')}</span></a>`).join('\n');
+  const cards = tools.map((t) => `<a class="tool-card" href="#${t.id}"><strong>${esc(t.title)}</strong>${t.for ? `<span class="tool-for">${esc(t.for)}</span>` : ''}<span>${esc(t.summary || '')}</span>${t.benefit ? `<span class="tool-benefit"><b>With Avid Viewer:</b> ${esc(t.benefit)}</span>` : ''}</a>`).join('\n');
   const sections = tools.map((t) => {
     const html = makeMarked([]).parse(t.body.replace(/^(#{2,5}) /gm, '#$1 ')).replace(/<h3 id="/g, `<h3 id="${t.id}-`);
-    return `<section class="tool" id="${t.id}"><h2>${esc(t.title)}</h2>${t.for ? `<p class="tool-for">For: ${esc(t.for)}</p>` : ''}${html}<p class="soft"><a href="#top">Back to the list of tools</a></p></section>`;
+    return `<section class="tool" id="${t.id}"><h2>${esc(t.title)}</h2>${t.for ? `<p class="tool-for">For: ${esc(t.for)}</p>` : ''}${t.benefit ? `<p class="tool-benefit"><b>With Avid Viewer:</b> ${esc(t.benefit)}</p>` : ''}${html}<p class="soft"><a href="#top">Back to the list of tools</a></p></section>`;
   }).join('\n');
   await writePage('tools', layout({
     title: 'Tools — Avid Viewer',
