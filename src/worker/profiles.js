@@ -8,6 +8,8 @@
 //   GET  /api/tv/inbox?ph= also returns the device's profiles when they changed (see playlists.js)
 //   POST /api/tv/catalog   {playlistId, live:[{n,c,ch:[[id,name]…]}], movie:[[n,c]…], series:[[n,c]…]}
 //   POST /api/tv/playing   {playing, playlistId, playlistName, profileId, profileName, startedAt} → {stop}
+//   POST /api/tv/visibility {profiles:[{id, changedAt, playlists:{playlistId:{hidden:{live,movie,series}, channels}}}]}
+//                          what each profile hid on the device since linking (Dec 7, 2026) → {profiles:[{id, applied}]}
 // Account side (signed in):
 //   GET  /api/account/manage                  playlists, profiles, devices (with Watching now), pending logins
 //   GET  /api/account/catalog?playlist=       one playlist's categories and channels, for a profile's visibility
@@ -285,7 +287,56 @@ async function tvPlaylists(request, env) {
   return json({ ok: true });
 }
 
+/**
+ * Dec 7, 2026: what each profile hides on a device, sent every half hour or so when it changed there, so the website's
+ * "What each profile sees" matches the TV. The most recent change wins: a profile's hides on the device replace the
+ * account's for the playlists it sent, unless the account changed after (then the device takes the account's). A Kids
+ * profile's allowed categories stay as the account has them.
+ */
+async function tvVisibility(request, env) {
+  const [d, no] = await tvDevice(request, env); if (no) return no;
+  const text = await request.text();
+  if (text.length > VIS_MAX * 4) return json({ error: 'Too many items. Hide whole categories instead of single channels.' }, 413);
+  let b; try { b = JSON.parse(text); } catch { return json({ error: 'Not JSON.' }, 400); }
+  const sent = Array.isArray(b?.profiles) ? b.profiles.slice(0, 20) : [];
+  const onDevice = new Set((await env.DB.prepare('SELECT profile_id FROM device_profiles WHERE device_id = ?1').bind(d.id).all()).results.map((r) => r.profile_id));
+  const ownPls = new Set((await env.DB.prepare('SELECT id FROM account_playlists WHERE user_id = ?1 AND removing = 0').bind(d.user_id).all()).results.map((r) => r.id));
+  const now = Date.now();
+  const out = [];
+  const stmts = [];
+  for (const s of sent) {
+    const pid = clip(s?.id, 40);
+    if (!onDevice.has(pid)) { out.push({ id: pid, applied: false, reason: 'not on this device' }); continue; }
+    // A device clock that runs ahead can't make its change newer than now.
+    const at = Math.min(Number(s?.changedAt) || 0, now);
+    const pls = s?.playlists && typeof s.playlists === 'object' ? Object.entries(s.playlists).filter(([pl]) => ownPls.has(pl)).slice(0, 50) : [];
+    const rows = new Map((await env.DB.prepare('SELECT playlist_id, data, updated_at FROM profile_visibility WHERE profile_id = ?1 AND user_id = ?2')
+      .bind(pid, d.user_id).all()).results.map((r) => [r.playlist_id, r]));
+    // All or nothing per profile: if the account changed any of these playlists after the device did, the account wins.
+    if (!at || pls.some(([pl]) => (rows.get(pl)?.updated_at || 0) >= at)) { out.push({ id: pid, applied: false, reason: 'the account changed after' }); continue; }
+    let size = 0;
+    const mine = [];
+    for (const [pl, v] of pls) {
+      const cur = rows.get(pl);
+      const prev = cur ? (() => { try { return JSON.parse(cur.data); } catch { return null; } })() : null;
+      const vis = cleanVis({ hidden: v?.hidden, channels: v?.channels, allowed: prev?.allowed });
+      if (!cur && visEmpty(vis)) continue; // nothing hidden and nothing saved: nothing to keep
+      const data = JSON.stringify(vis);
+      size += data.length;
+      if (cur && cur.data === data) continue;
+      mine.push(env.DB.prepare(`INSERT INTO profile_visibility (profile_id, playlist_id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+        ON CONFLICT(profile_id, playlist_id) DO UPDATE SET data = ?4, updated_at = ?5`).bind(pid, pl, d.user_id, data, at));
+    }
+    if (size > VIS_MAX * 4) { out.push({ id: pid, applied: false, reason: 'too many items' }); continue; }
+    stmts.push(...mine);
+    out.push({ id: pid, applied: true });
+  }
+  for (let i = 0; i < stmts.length; i += 50) await env.DB.batch(stmts.slice(i, i + 50));
+  return json({ ok: true, profiles: out });
+}
+
 export async function handleProfileTvApi(request, env, p) {
+  if (p === '/api/tv/visibility' && request.method === 'POST') return tvVisibility(request, env);
   if (p === '/api/tv/playlists' && request.method === 'POST') return tvPlaylists(request, env);
   if (p === '/api/tv/catalog' && request.method === 'POST') return tvCatalog(request, env);
   if (p === '/api/tv/playing' && request.method === 'POST') return tvPlaying(request, env);
