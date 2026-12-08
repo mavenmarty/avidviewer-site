@@ -111,8 +111,7 @@
       $('adm-rs-hosts-in').value = d.hosts.join(', ');
       $('adm-rs-aliases-in').value = (d.aliases || []).join(', ');
       var tr = d.trial || {};
-      $('adm-rs-trial-in').value = tr.params || '';
-      $('adm-rs-trial-state').textContent = tr.params ? '1-day trials today: ' + (tr.today || 0) + ' of ' + (tr.perDay || 10) + ' (Mountain time).' : '1-day trials are off until the trial setting is filled in.';
+      $('adm-rs-trial-state').textContent = '1-day trials added today: ' + (tr.today || 0) + ' of the panel\'s ' + (tr.perDay || 10) + ' (Mountain time). Make them in the panel (1 Day, no credits), then add them to an account as an Existing line with 1-day trial ticked.';
       table($('adm-rs-renewals'), ['Account', 'Line', 'Renewal', 'Status', ''], (d.renewals || []).map(function (r) {
         var act = r.status === 'pending' ? 'Cancel' : r.status === 'unknown' ? 'Resolve' : '';
         return { cells: [r.email || '—', r.name || '—', plural(r.months, 'month') + ' · ' + when(r.createdAt), (RSSTATUS[r.status] || r.status) + (r.message && r.status !== 'done' ? ' · ' + r.message : ''), act], onclick: act ? function () {
@@ -123,9 +122,9 @@
   }
   $('adm-rs-hosts').addEventListener('submit', function (e) {
     e.preventDefault();
-    var v = $('adm-rs-hosts-in').value, al = $('adm-rs-aliases-in').value, tri = $('adm-rs-trial-in').value;
+    var v = $('adm-rs-hosts-in').value, al = $('adm-rs-aliases-in').value;
     var first = v.split(/[\s,]+/).filter(Boolean)[0];
-    ask('Save the reseller addresses?', 'Devices check playlists on these addresses with the provider: ' + (v.trim() || '(none)') + (al.trim() && first ? '. Logins on ' + al.trim() + ' move to ' + first + '.' : ''), false, false, function (reason) { return after(post('/api/admin/reseller/hosts', { hosts: v, aliases: al, trial: tri, reason: reason })); }, null);
+    ask('Save the reseller addresses?', 'Devices check playlists on these addresses with the provider: ' + (v.trim() || '(none)') + (al.trim() && first ? '. Logins on ' + al.trim() + ' move to ' + first + '.' : ''), false, false, function (reason) { return after(post('/api/admin/reseller/hosts', { hosts: v, aliases: al, reason: reason })); }, null);
   });
 
   // Nov 21, 2026: Add a line to an account: a new one from the panel, or one that already exists there.
@@ -137,10 +136,8 @@
     var name = el('input'); name.placeholder = 'Playlist name'; name.value = 'TV'; name.setAttribute('aria-label', 'Playlist name');
     var pack = el('select'); pack.setAttribute('aria-label', 'Package'); pack.appendChild(el('option', null, 'Loading packages…'));
     var months = el('select'); months.setAttribute('aria-label', 'Length');
-    var ot = el('option', null, '1-day trial (no credits)'); ot.value = 'trial'; months.appendChild(ot);
     [1, 3, 6, 12].forEach(function (n) { var o = el('option', null, plural(n, 'month')); o.value = String(n); months.appendChild(o); });
-    months.value = '1';
-    var server = el('input'); server.placeholder = 'Server'; server.setAttribute('aria-label', 'Server');
+    var server = el('input'); server.placeholder = 'Server, or the panel\'s M3U link'; server.setAttribute('aria-label', 'Server');
     if (s8.hosts.length) server.value = 'http://' + s8.hosts[0];
     var user = el('input'); user.placeholder = 'Username'; user.setAttribute('aria-label', 'Username'); user.autocomplete = 'off';
     var pass = el('input'); pass.type = 'password'; pass.placeholder = 'Password'; pass.setAttribute('aria-label', 'Password'); pass.autocomplete = 'new-password';
@@ -148,14 +145,16 @@
     var target = el('select'); target.setAttribute('aria-label', 'Playlist');
     var o0 = el('option', null, 'As a new playlist'); o0.value = ''; target.appendChild(o0);
     (s8.playlists || []).forEach(function (p) { var o = el('option', null, 'Link to “' + p.name + '”'); o.value = p.id; target.appendChild(o); });
+    // Dec 7, 2026 (owner): 1-day trials are made in the panel and added here as an existing line.
+    var trialBox = el('label', 'adm-check'); var trialIn = el('input'); trialIn.type = 'checkbox'; trialBox.appendChild(trialIn); trialBox.appendChild(document.createTextNode(' 1-day trial'));
     var go = el('button', 'btn btn-primary', 'Add a line'); go.type = 'submit';
     function show() {
       var n = mode.value === 'new', link = !n && target.value;
-      pack.hidden = months.hidden = !n; server.hidden = user.hidden = pass.hidden = target.hidden = n; name.hidden = !!link;
+      pack.hidden = months.hidden = !n; server.hidden = user.hidden = pass.hidden = target.hidden = trialBox.hidden = n; name.hidden = !!link;
       go.textContent = link ? 'Link the line' : 'Add a line';
     }
     mode.addEventListener('change', show); target.addEventListener('change', show);
-    [mode, target, name, pack, months, server, user, pass, go].forEach(function (x) { f.appendChild(x); });
+    [mode, target, name, pack, months, server, user, pass, trialBox, go].forEach(function (x) { f.appendChild(x); });
     show();
     (packages ? Promise.resolve(packages) : get('/api/admin/reseller/packages').then(function (r) { if (r._ok) packages = r.packages; return r._ok ? r.packages : r; })).then(function (list) {
       pack.innerHTML = '';
@@ -168,18 +167,18 @@
       if (!n && target.value) {
         var pn = target.options[target.selectedIndex].text.replace(/^Link to /, '');
         ask('Link this line?', 'Checks the line ' + user.value + ' with the provider and links it to ' + pn + ' in ' + u.email + '’s account. No playlist is added and nothing is sent to their devices; the login is only used for the check.', false, false, function (reason) {
-          return post('/api/admin/reseller/add-line', { userId: u.id, reason: reason, mode: 'existing', playlistId: target.value, server: server.value, username: user.value, password: pass.value })
+          return post('/api/admin/reseller/add-line', { userId: u.id, reason: reason, mode: 'existing', playlistId: target.value, server: server.value, username: user.value, password: pass.value, trial: trialIn.checked })
             .then(function (r) { if (r._ok) pass.value = ''; return r; });
         }, reloadId);
         return;
       }
-      var trial = n && months.value === 'trial';
-      var text = (trial ? 'Makes a 1-day trial line (' + ((pack.options[pack.selectedIndex] || {}).text || '?') + '), no credits; the panel allows 10 a day' : n ? 'Makes a new ' + months.options[months.selectedIndex].text + ' line (' + ((pack.options[pack.selectedIndex] || {}).text || '?') + ') from your credits' : 'Attaches the line ' + user.value + ' (checked with the provider first)') +
+      var trial = !n && trialIn.checked;
+      var text = (n ? 'Makes a new ' + months.options[months.selectedIndex].text + ' line (' + ((pack.options[pack.selectedIndex] || {}).text || '?') + ') from your credits' : 'Attaches the ' + (trial ? '1-day trial ' : '') + 'line ' + (user.value || 'from the link') + ' (checked with the provider first)') +
         ' and puts it in ' + u.email + '’s account as “' + (name.value || 'TV') + '”. ' +
         (s8.accountKey ? 'Its login is locked for their passkey; they choose the profiles.' : 'They have no passkey set up, so its login is locked for each of their linked devices and every profile gets it.');
-      ask(trial ? 'Add a 1-day trial?' : n ? 'Add a new line?' : 'Add this line?', text, false, false, function (reason) {
+      ask(trial ? 'Add this 1-day trial?' : n ? 'Add a new line?' : 'Add this line?', text, false, false, function (reason) {
         var data = { userId: u.id, name: name.value, reason: reason, mode: mode.value };
-        if (n) { data.months = trial ? 'trial' : Number(months.value); data.pack = pack.value; } else { data.server = server.value; data.username = user.value; data.password = pass.value; }
+        if (n) { data.months = Number(months.value); data.pack = pack.value; } else { data.server = server.value; data.username = user.value; data.password = pass.value; data.trial = trialIn.checked; }
         return post('/api/admin/reseller/add-line', data).then(function (r) { if (r._ok) { shownLogin = { userId: u.id, login: r.login, delivered: r.delivered, devices: r.devices, warning: r.warning }; pass.value = ''; } return r; });
       }, reloadId);
     });

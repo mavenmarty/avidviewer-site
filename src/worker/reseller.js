@@ -23,27 +23,6 @@ export const MONTHS = [1, 3, 6, 12];
 export const TRIALS_PER_DAY = 10;
 /** Today in Mountain time (the panel's trial limit is per day). */
 export function trialDay(now = Date.now()) { return new Date(now).toLocaleDateString('en-CA', { timeZone: 'America/Denver' }); }
-/**
- * The panel call's trial parameters, as the owner pasted them from the panel's API page ("sub=… " or "trial=1&…"):
- * {params, text}. Only plain name=value pairs; the call's own fields (action, type, pack, notes, api_key, username,
- * password) can't be changed by it.
- */
-const TRIAL_FIXED = new Set(['action', 'type', 'pack', 'notes', 'api_key', 'username', 'password', 'id']);
-export function parseTrialParams(text) {
-  const params = {};
-  for (const part of String(text || '').trim().replace(/^\?/, '').split(/[&\s]+/).filter(Boolean)) {
-    const m = /^([a-z_][a-z0-9_]{0,30})=([A-Za-z0-9_.:-]{0,40})$/i.exec(part);
-    if (!m) return { error: `“${part.slice(0, 40)}” isn't a name=value pair.` };
-    if (TRIAL_FIXED.has(m[1].toLowerCase())) return { error: `${m[1]} is set by the site and can't be part of the trial setting.` };
-    params[m[1]] = m[2];
-  }
-  return { params, text: Object.entries(params).map(([k, v]) => k + '=' + v).join('&') };
-}
-export async function trialParams(env) {
-  const row = await env.DB.prepare("SELECT value FROM site_state WHERE key = 'reseller_trial_params'").first().catch(() => null);
-  const p = parseTrialParams(row?.value || '');
-  return p.error || !p.text ? null : p;
-}
 async function trialsToday(env, now = Date.now()) {
   return (await env.DB.prepare('SELECT COUNT(*) AS n FROM reseller_trials WHERE day = ?1').bind(trialDay(now)).first().catch(() => null))?.n || 0;
 }
@@ -327,8 +306,7 @@ export async function adminReseller(env) {
       WHERE r.status IN ('pending', 'running', 'unknown') OR r.created_at > ?1 ORDER BY r.created_at DESC LIMIT 50`
   ).bind(Date.now() - 30 * DAY).all()).results;
   const lines = (await env.DB.prepare('SELECT COUNT(*) AS n FROM reseller_lines').first())?.n || 0;
-  const tp = await trialParams(env);
-  return json({ configured: configured(env), hosts, aliases: await aliasesFor(env), trial: { params: tp?.text || '', today: await trialsToday(env), perDay: TRIALS_PER_DAY }, reseller, lines, renewals: renewals.map((r) => ({ id: r.id, status: r.status, months: r.months, createdAt: r.created_at, doneAt: r.done_at, message: r.message, by: r.requested_by, email: r.email, name: r.name })) });
+  return json({ configured: configured(env), hosts, aliases: await aliasesFor(env), trial: { today: await trialsToday(env), perDay: TRIALS_PER_DAY }, reseller, lines, renewals: renewals.map((r) => ({ id: r.id, status: r.status, months: r.months, createdAt: r.created_at, doneAt: r.done_at, message: r.message, by: r.requested_by, email: r.email, name: r.name })) });
 }
 
 /**
@@ -439,15 +417,8 @@ async function adminHosts(request, env, admin, audit) {
     aliases = [...new Set(String(b.aliases).split(/[\s,]+/).map(hostOf).filter((h) => h && !hosts.includes(h)))].slice(0, 20);
     await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('reseller_aliases', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(JSON.stringify(aliases)).run();
   }
-  let trial = (await trialParams(env))?.text || '';
-  if (b?.trial != null) {
-    const tp = parseTrialParams(b.trial);
-    if (tp.error) return json({ error: 'Trial setting: ' + tp.error }, 400);
-    trial = tp.text;
-    await env.DB.prepare("INSERT INTO site_state (key, value) VALUES ('reseller_trial_params', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(trial).run();
-  }
-  await audit(env, admin, 'reseller_hosts', null, (hosts.join(', ') || '(none)') + (aliases.length ? '; moved to ' + hosts[0] + ': ' + aliases.join(', ') : '') + '; trial: ' + (trial || '(not set)'), reason);
-  return json({ ok: true, hosts, aliases, trial });
+  await audit(env, admin, 'reseller_hosts', null, (hosts.join(', ') || '(none)') + (aliases.length ? '; moved to ' + hosts[0] + ': ' + aliases.join(', ') : ''), reason);
+  return json({ ok: true, hosts, aliases });
 }
 
 
@@ -514,27 +485,14 @@ async function adminAddLine(request, env, admin, audit) {
   const hosts = await hostsFor(env);
   let login, lineId, made = false, newId = null, trialMade = false;
   if (b?.mode === 'new') {
-    const isTrial = b?.months === 'trial';
     const months = Number(b?.months);
-    if (!isTrial && !MONTHS.includes(months)) return json({ error: 'Choose a 1-day trial or 1, 3, 6 or 12 months.' }, 400);
+    if (!MONTHS.includes(months)) return json({ error: 'Choose 1, 3, 6 or 12 months.' }, 400);
     const pack = clip(String(b?.pack ?? ''), 40);
     if (!pack) return json({ error: 'Choose a package.' }, 400);
-    // Dec 6, 2026 (owner): the panel's 1-day option uses no credits, 10 a day.
-    let tp = null;
-    if (isTrial) {
-      tp = await trialParams(env);
-      if (!tp) return json({ error: "Set the panel's trial setting first (Dashboard › Reseller lines), copied from the panel's API page." }, 400);
-      if (await trialsToday(env) >= TRIALS_PER_DAY) return json({ error: `That's ${TRIALS_PER_DAY} trials today, the panel's limit. Try again tomorrow (Mountain time).` }, 429);
-    }
     // The panel keeps a note with the line: the account's id, never its email.
-    const r = await panel(env, { action: 'new', type: 'm3u', ...(isTrial ? tp.params : { sub: months }), pack, notes: 'Avid Viewer ' + u.id.slice(0, 8) + (isTrial ? ' trial' : '') });
-    if (isTrial) {
-      await env.DB.prepare('INSERT INTO reseller_trials (day, user_id, line_id, ok, by_email, at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)')
-        .bind(trialDay(), u.id, r.data?.user_id != null ? String(r.data.user_id) : null, r.reached && r.data && truthy(r.data.status) ? 1 : 0, admin.email, Date.now()).run();
-    }
+    const r = await panel(env, { action: 'new', type: 'm3u', sub: months, pack, notes: 'Avid Viewer ' + u.id.slice(0, 8) });
     if (!r.reached) return json({ error: "The panel didn't answer, so the line may or may not have been made. Check the panel before trying again." }, 502);
     if (!r.data || !truthy(r.data.status)) return json({ error: 'The panel refused: ' + (r.data?.message ?? r.data?.messasge ?? r.why ?? 'no reason given') }, 502);
-    trialMade = isTrial;
     newId = r.data.user_id != null ? String(r.data.user_id) : null;
     login = loginFromUrl(r.data.url);
     if (!login) return json({ error: "The line was made, but its playlist link didn't come back. Find it in the panel (note: Avid Viewer " + u.id.slice(0, 8) + ') and use Existing line.' }, 502);
@@ -550,8 +508,13 @@ async function adminAddLine(request, env, admin, audit) {
       login.server = moveServer(login.server, { to: hosts[0], from: [given] });
     }
   } else if (b?.mode === 'existing') {
-    const server = clip(b?.server, 200);
-    login = { server: /^[a-z]+:\/\//i.test(server) ? server.replace(/\/+$/, '') : 'http://' + server.replace(/\/+$/, ''), username: clip(b?.username, 200), password: clip(b?.password, 200) };
+    const server = clip(b?.server, 500);
+    // Dec 7, 2026: the panel's M3U link (get.php?username=…&password=…) can be pasted whole into the server box.
+    const fromUrl = !b?.username && !b?.password ? loginFromUrl(/^[a-z]+:\/\//i.test(server) ? server : 'http://' + server) : null;
+    login = fromUrl || { server: /^[a-z]+:\/\//i.test(server) ? server.replace(/\/+$/, '') : 'http://' + server.replace(/\/+$/, ''), username: clip(b?.username, 200), password: clip(b?.password, 200) };
+    // Dec 7, 2026 (owner): the panel's API makes only 1/3/6/12-month lines, so a 1-day trial is made in the panel
+    // (free, 10 a day) and added here with "1-day trial" ticked: labelled and counted.
+    trialMade = b?.trial === true;
     if (!hostOf(login.server) || !login.username || !login.password) return json({ error: 'Enter the server, username and password.' }, 400);
   } else return json({ error: 'Choose New line or Existing line.' }, 400);
   if (b?.mode === 'existing') login.server = moveServer(login.server, await addressRewrite(env));
@@ -562,13 +525,15 @@ async function adminAddLine(request, env, admin, audit) {
   if (!made && (info.error || !info.line)) return json({ error: info.error ? "Couldn't reach the panel to check the line." : "That login isn't one of your lines." }, 400);
   lineId = info.line?.lineId || newId;
   const now = Date.now();
+  if (trialMade) await env.DB.prepare('INSERT INTO reseller_trials (day, user_id, line_id, ok, by_email, at) VALUES (?1, ?2, ?3, 1, ?4, ?5)')
+    .bind(trialDay(now), u.id, lineId ? String(lineId) : null, admin.email, now).run();
   if (linkTo) {
     // Only the line is recorded, pointing at the account's own playlist; nothing is added or sent to devices.
     await env.DB.prepare(
-      `INSERT INTO reseller_lines (user_id, line_id, name, expires_at, enabled, checked_at, created_at, playlist_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)
-       ON CONFLICT(user_id, line_id) DO UPDATE SET name = ?3, expires_at = COALESCE(?4, expires_at), enabled = ?5, checked_at = ?6, playlist_id = ?7`
-    ).bind(u.id, lineId, linkTo.name, info.line?.expiresAt ?? null, info.line.enabled ? 1 : 0, now, linkTo.id).run();
-    await audit(env, admin, 'reseller_link_existing', { id: u.id, email: u.email }, `line ${lineId} linked to ${linkTo.name}`, reason);
+      `INSERT INTO reseller_lines (user_id, line_id, name, expires_at, enabled, checked_at, created_at, playlist_id, trial) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)
+       ON CONFLICT(user_id, line_id) DO UPDATE SET name = ?3, expires_at = COALESCE(?4, expires_at), enabled = ?5, checked_at = ?6, playlist_id = ?7, trial = ?8`
+    ).bind(u.id, lineId, linkTo.name, info.line?.expiresAt ?? null, info.line.enabled ? 1 : 0, now, linkTo.id, trialMade ? 1 : 0).run();
+    await audit(env, admin, 'reseller_link_existing', { id: u.id, email: u.email }, `line ${lineId}${trialMade ? ' (1-day trial)' : ''} linked to ${linkTo.name}`, reason);
     return json({ ok: true, id: linkTo.id, linked: true, name: linkTo.name, expiresAt: info.line?.expiresAt ?? null });
   }
   const playlist = { name, type: 'xtream', server: login.server, username: login.username, password: login.password, m3uUrl: '', epgUrl: '' };
@@ -616,7 +581,7 @@ async function adminAddLine(request, env, admin, audit) {
   const m3u = `${login.server}/get.php?username=${encodeURIComponent(login.username)}&password=${encodeURIComponent(login.password)}&type=m3u_plus&output=ts`;
   const exp = info.line?.expiresAt ?? null;
   const longTrial = trialMade && exp && exp > now + 2 * DAY;
-  return json({ ok: true, id, delivered, devices, expiresAt: exp, trial: trialMade, warning: longTrial ? `The panel says this line runs until ${new Date(exp).toISOString().slice(0, 10)}, not one day: check the trial setting and the line in the panel.` : null, login: { server: login.server, username: login.username, password: login.password, m3u } });
+  return json({ ok: true, id, delivered, devices, expiresAt: exp, trial: trialMade, warning: longTrial ? `The panel says this line runs until ${new Date(exp).toISOString().slice(0, 10)}, not one day: check the line in the panel.` : null, login: { server: login.server, username: login.username, password: login.password, m3u } });
 }
 
 export function handleResellerAdmin(request, env, p, admin, audit) {
