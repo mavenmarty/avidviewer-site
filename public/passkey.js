@@ -103,7 +103,11 @@
   function explain(e) {
     var n = errName(e);
     if (e && e.byPage) return 'No passkey was made. You can try again whenever you like.';
-    if (builtIn() && n === 'NotAllowedError') return IN_APP;
+    // Dec 7, 2026 (from the failure log): an iPhone without Face ID or a passcode also reports "none", but Safari there
+    // still shows its passkey sheet. A refusal that took seconds came after that sheet (cancelled), so only a quick one
+    // in Safari points to a built-in browser.
+    var slow = e && typeof e.ms === 'number' && e.ms >= 1500;
+    if (n === 'NotAllowedError' && (inApp || (builtIn() && !slow))) return IN_APP;
     if (n === 'InvalidStateError') return 'This device already has a passkey for your account.';
     if (n === 'SecurityError') return 'This browser refused passkeys for this page. Open avidviewer.app directly in Safari or Chrome and try again.';
     if (n === 'NotSupportedError') return 'This browser can\'t make passkeys. Update it, or use Safari or Chrome.';
