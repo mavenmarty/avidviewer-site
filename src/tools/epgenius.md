@@ -15,7 +15,7 @@ Avid Viewer shows the channels and guide your playlist gives it. Many services s
 
 - **Your own login** from your TV service: an Xtream login (server, username and password) or an M3U link. EPGenius doesn't provide channels or logins.
 - **A Google account.** The playlist file is saved to your Google Drive.
-- **A Discord account.** EPGenius asks you to register each playlist on its Discord server to keep it updating. Some servers hold brand-new accounts back for about a day before they can post, so make the account early.
+- **A Discord account that's more than 24 hours old.** EPGenius asks you to register each playlist on its Discord server to keep it updating, and the server only lets in accounts that have existed for over a day. If you don't have one, make it at [discord.com](https://discord.com/register) a day before you start.
 
 ## Make the playlist
 
@@ -41,9 +41,15 @@ If you also keep your service's own playlist, hide the one you don't watch in ea
 
 ## Register it on Discord
 
-1. Join the EPGenius Discord server from the link on [epgenius.org](https://epgenius.org) and follow its verification step.
-2. In the **bot-commands** channel, press **Register Playlist** and paste your **Playlist URL**.
-3. Later, **Playlist Info** (or `/info`) shows your links and whether the playlist is registered.
+Registering keeps your playlist updating. Without it, EPGenius may stop updating the file.
+
+1. **Check your Discord account's age.** The EPGenius server only accepts accounts more than 24 hours old. A newer account can't join or post until it's a day old, so make one early if you need to.
+2. **Join the server** with the Discord link on [epgenius.org](https://epgenius.org).
+3. **Verify your account.** Once you're in, follow the verification step in the EPGenius server (its welcome channel says what to do). Until you're verified, the other channels, including **bot-commands**, stay hidden.
+4. **Register the playlist.** In the **bot-commands** channel, press **Register Playlist** and paste your **Playlist URL**.
+5. **Check it.** **Playlist Info** (or `/info`) shows your links and whether the playlist is registered.
+
+If you can't see bot-commands, you haven't been verified yet, or your account is still under a day old: wait, then try the verification step again.
 
 ## Good to know
 
