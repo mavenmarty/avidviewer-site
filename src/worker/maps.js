@@ -161,15 +161,19 @@ function effective(map, o) {
   const join = o.join || {}, split = o.split || {}, cat = o.cat || {}, rename = o.rename || {};
   const base = (id) => { const v = map.ch[id]; return v == null ? null : Array.isArray(v) ? map.cats[v[0]] : map.cats[v]; };
   const built = (id) => (Array.isArray(map.ch[id]) ? map.ch[id][1] : id);
+  // Dec 7, 2026: like the TV (OneLive.ChannelMap.shownId), a chain that doesn't settle in 8 steps ends where it got
+  // to, and a channel joined to itself is its own main. Before, the admin view gave up and showed the copies apart
+  // (KCPQ Fox 13 Seattle looked impossible to join), while TVs showed them together.
   const shown = (id) => {
-    for (let i = 0, x = id; i < 8; i++) {
+    let x = id;
+    for (let i = 0; i < 8; i++) {
       if (split[x]) return x;
-      if (join[x]) { x = join[x]; continue; }
+      if (join[x] && join[x] !== x) { x = join[x]; continue; }
       const b = built(x);
       if (b === x || split[x]) return x;
       x = b;
     }
-    return id;
+    return x;
   };
   const catOf = (id) => {
     const sid = shown(id);
@@ -380,10 +384,18 @@ async function adminMapJoin(request, env, user, audit) {
   const b = await body(request);
   const id = clip(b?.id, 40), ch = clip(b?.ch, 120), into = b?.into == null ? null : clip(b.into, 120);
   if (!ch || ch === into) return json({ error: 'Choose two different channels.' }, 400);
+  let loop = false;
   const ok = await changeFixes(env, id, (o) => {
     o.join = o.join || {}; o.split = o.split || {};
-    if (into) { o.join[ch] = into; delete o.split[ch]; } else delete o.join[ch];
+    // Dec 7, 2026: never a channel joined to itself or a circle of joins; [into] joined to [ch] is turned round instead.
+    if (into) {
+      for (let x = into, i = 0; i < 20 && o.join[x]; i++) { if (o.join[x] === ch) { loop = true; break; } x = o.join[x]; }
+      if (o.join[into] === ch) { delete o.join[into]; loop = false; }
+      if (loop) return;
+      o.join[ch] = into; delete o.split[ch];
+    } else delete o.join[ch];
   }, ch);
+  if (loop) return json({ error: 'That would join these channels in a circle. Undo one of their joins first.' }, 400);
   if (!ok) return json({ error: 'No such map.' }, 404);
   await audit(env, user, 'map.join', null, into ? `${ch} → ${into}` : `${ch} (undone)`);
   return json({ ok: true });
