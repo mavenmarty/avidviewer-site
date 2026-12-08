@@ -15,7 +15,17 @@ Avid Viewer shows the channels and guide your playlist gives it. Many services s
 
 - **Your own login** from your TV service: an Xtream login (server, username and password) or an M3U link. EPGenius doesn't provide channels or logins.
 - **A Google account.** The playlist file is saved to your Google Drive.
-- **A Discord account that's more than 24 hours old.** EPGenius asks you to register each playlist on its Discord server to keep it updating, and the server only lets in accounts that have existed for over a day. If you don't have one, make it at [discord.com](https://discord.com/register) a day before you start.
+- **A Discord account more than 24 hours old.** Each playlist must be registered on EPGenius's Discord server within 24 hours, and the server only accepts accounts older than a day (see below).
+
+## Before you start: join EPGenius on Discord
+
+Every EPGenius playlist must be registered on its Discord server **within 24 hours** of being made, or it's disabled and stops playing on your TVs. Get into the server first, so you can register the playlist as soon as you have it.
+
+1. **Use a Discord account that's more than 24 hours old.** The EPGenius community only accepts accounts that have existed for over a day. If you don't have one, make it at [discord.com](https://discord.com/register) and come back tomorrow.
+2. **Join the server** with the Discord link on [epgenius.org](https://epgenius.org).
+3. **Verify your account** in the EPGenius server: its welcome channel says how. Until you're verified, the other channels, including **bot-commands**, stay hidden.
+
+Each Discord account can register **up to 5 playlists**.
 
 ## Make the playlist
 
@@ -28,6 +38,15 @@ Use a computer if you can: the Google sign-in opens in a pop-up.
 5. Press **Upload to Google Drive** and sign in to Google when asked. If nothing happens, allow pop-ups for epgenius.org.
 6. Copy the two links it shows: the **Playlist URL** and the **EPG URL**.
 
+## Register it within 24 hours
+
+Do this as soon as you have the Playlist URL. A playlist that isn't registered within 24 hours is disabled and won't play on your devices.
+
+1. In the EPGenius server's **bot-commands** channel, press **Register Playlist** and paste your **Playlist URL**.
+2. Check it with **Playlist Info** (or `/info`): it shows your links and whether the playlist is registered.
+
+Can't see bot-commands? Your account isn't verified yet, or it's under a day old. Registration also stops at 5 playlists per Discord account.
+
 ## Add it to Avid Viewer
 
 1. On this website, open **[Playlists](/playlists/)** and choose **＋ Add a playlist**.
@@ -38,18 +57,6 @@ Use a computer if you can: the Google sign-in opens in a pop-up.
 The Playlist URL stays the same when EPGenius updates the list, so your TVs pick up changes on their normal refresh. You can rename the file in Google Drive without breaking the link.
 
 If you also keep your service's own playlist, hide the one you don't watch in each profile, or remove it, so channels don't appear twice.
-
-## Register it on Discord
-
-Registering keeps your playlist updating. Without it, EPGenius may stop updating the file.
-
-1. **Check your Discord account's age.** The EPGenius server only accepts accounts more than 24 hours old. A newer account can't join or post until it's a day old, so make one early if you need to.
-2. **Join the server** with the Discord link on [epgenius.org](https://epgenius.org).
-3. **Verify your account.** Once you're in, follow the verification step in the EPGenius server (its welcome channel says what to do). Until you're verified, the other channels, including **bot-commands**, stay hidden.
-4. **Register the playlist.** In the **bot-commands** channel, press **Register Playlist** and paste your **Playlist URL**.
-5. **Check it.** **Playlist Info** (or `/info`) shows your links and whether the playlist is registered.
-
-If you can't see bot-commands, you haven't been verified yet, or your account is still under a day old: wait, then try the verification step again.
 
 ## Good to know
 
