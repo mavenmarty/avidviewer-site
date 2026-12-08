@@ -327,13 +327,75 @@
     }
     return out.length;
   }
-  /** Everything a passkey unlock can do now: keep logins from devices, then send logins to devices waiting for one. */
+  /**
+   * Dec 7, 2026 (owner): who a login belongs to, to find the same playlist twice: the server's host and the username
+   * (an M3U get.php link counts as its server and username, so an M3U copy matches an Xtream one), else the whole link.
+   */
+  function loginKey(o) {
+    o = moveLogin(o || {});
+    try {
+      if (o.m3uUrl) {
+        var x = new URL(/^[a-z]+:\/\//i.test(o.m3uUrl) ? o.m3uUrl : 'http://' + o.m3uUrl), qu = x.searchParams.get('username');
+        if (qu) return 'x|' + x.hostname.toLowerCase() + '|' + qu;
+        if (!o.server) return 'u|' + x.host.toLowerCase() + x.pathname + x.search;
+      }
+      if (o.server && o.username) return 'x|' + new URL(/^[a-z]+:\/\//i.test(o.server) ? o.server : 'http://' + o.server).hostname.toLowerCase() + '|' + o.username;
+    } catch (e) {}
+    return null;
+  }
+  /** The account's playlists' logins as keys ({id: key}), opened in this browser. */
+  async function accountLoginKeys(items) {
+    var out = {};
+    for (var i = 0; i < S.playlists.length; i++) {
+      var p = S.playlists[i];
+      if (p.removing) continue;
+      try {
+        if (p.kept) {
+          var r = await fetch('/api/account/playlists/vault?id=' + encodeURIComponent(p.id), { credentials: 'same-origin' }).then(function (x) { return x.json(); });
+          if (r.vault) out[p.id] = loginKey(await openLogin(r.vault));
+        } else {
+          var it = items.find(function (x) { return x.remoteId === p.id; });
+          if (it) out[p.id] = loginKey(await openSealed(it.sealed));
+        }
+      } catch (e) { if (e.code) throw e; }
+    }
+    return out;
+  }
+  /** Playlists typed on a device whose login is already one of the account's: joined to it. Returns [{name, into, device}]. */
+  async function joinDuplicates(only) {
+    var mine = S.devicePlaylists.filter(function (x) { return !x.remoteId && x.hasLogin && dev(x.deviceId) && (!only || (only.deviceId === x.deviceId && only.localId === x.localId)); });
+    if (!mine.length || !S.playlists.some(function (p) { return !p.removing; })) return [];
+    var items = await deviceLogins();
+    var keys = await accountLoginKeys(items);
+    var joined = [];
+    for (var i = 0; i < mine.length; i++) {
+      var x = mine[i];
+      var it = items.find(function (y) { return y.deviceId === x.deviceId && y.localId === x.localId; });
+      if (!it) continue;
+      var k; try { k = loginKey(await openSealed(it.sealed)); } catch (e) { if (e.code) throw e; continue; }
+      var pid = k && Object.keys(keys).find(function (id) { return keys[id] === k; });
+      if (!pid) continue;
+      var r = await post('/api/account/playlists/join', { deviceId: x.deviceId, localId: x.localId, playlistId: pid });
+      if (r._ok) { joined.push({ name: x.name, into: (pl(pid) || {}).name || r.name, device: (dev(x.deviceId) || {}).name || 'a device', both: Boolean(r.both) }); if (r.pending) S.pending = r.pending; }
+    }
+    return joined;
+  }
+  function joinedText(all) {
+    var both = all.filter(function (x) { return x.both; }), j = all.filter(function (x) { return !x.both; });
+    var twice = both.map(function (x) { return x.name + ' on ' + x.device + ' has the same login as ' + x.into + ', which that device already has from your account, so it\'s there twice. To tidy up, remove ' + x.name + ' on the device (Settings › Playlists › ' + x.name + ' › Remove).'; }).join(' ');
+    if (!j.length) return twice;
+    return (twice ? twice + ' ' : '') + j.map(function (x) { return x.name + ' on ' + x.device + (x.name.toLowerCase() === String(x.into).toLowerCase() ? '' : ' (now ' + x.into + ')'); }).join(', ')
+      + (j.length === 1 ? ' was already in your account with the same login, so it\'s joined to it instead of being kept twice.' : ' were already in your account with the same logins, so they\'re joined to them instead of being kept twice.')
+      + ' The device keeps its favorites and history.';
+  }
+  /** Everything a passkey unlock can do now: keep logins from devices, join copies, send logins to devices waiting. */
   async function syncLogins() {
     await accountPrivate();
     try { await historyKey(); } catch (e) { if (e.code) throw e; }
     var kept = await importFromDevices();
+    var joined = []; try { joined = await joinDuplicates(); } catch (e) { if (e.code) throw e; }
     var left = await sendPending();
-    return { kept: kept, left: left };
+    return { kept: kept, left: left, joined: joined };
   }
   /** Plain words for what a device reported when it couldn't add a playlist. */
   function friendly(err) {
@@ -374,8 +436,8 @@
         go.disabled = true; say('Unlocking…');
         try {
           var r = await syncLogins();
-          say(r.kept ? 'Kept ' + r.kept + (r.kept === 1 ? ' login' : ' logins') + ' in your account' + (S.pending.length ? ' and sent the logins devices were waiting for.' : '.')
-            : 'Done. Devices pick up changes within a minute while Avid Viewer is open.');
+          say((r.kept ? 'Kept ' + r.kept + (r.kept === 1 ? ' login' : ' logins') + ' in your account' + (S.pending.length ? ' and sent the logins devices were waiting for.' : '.')
+            : 'Done. Devices pick up changes within a minute while Avid Viewer is open.') + (r.joined && r.joined.length ? ' ' + joinedText(r.joined) : ''));
           await load();
         } catch (e) {
           // Nov 26: shown right under the button too (the page's message line is far below it on a phone).
@@ -1032,6 +1094,9 @@
       else li.appendChild(btn('Add to account', 'btn btn-ghost btn-sm', async function (e) {
         var b0 = e.target; b0.disabled = true; say('Unlocking…');
         try {
+          // Dec 7, 2026: the same login already in the account? Join it to that playlist instead of adding a copy.
+          var jn = await joinDuplicates({ deviceId: x.deviceId, localId: x.localId });
+          if (jn.length) { await sendPending(); say(joinedText(jn)); await load(); return; }
           var it = (await deviceLogins()).find(function (y) { return y.deviceId === x.deviceId && y.localId === x.localId; });
           if (!it) throw new Error('The device hasn\'t sent this login yet. Open Avid Viewer on it and try again in a minute.');
           var login = Object.assign(await openSealed(it.sealed), { name: x.name });

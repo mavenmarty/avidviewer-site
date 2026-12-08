@@ -26,7 +26,7 @@ import { deviceBeta } from './beta.js';
 import { grantTrial, licenseFor } from './licenses.js';
 import { accountTroubleshooting, accountRequest } from './reseller.js';
 import { accountReports, accountReport, accountReportNote } from './reports.js';
-import { manage, catalogFor, profileSave, profileRemove, profilePin, profileVisibility, deviceSetProfiles, deviceStop, vaultKey, accountKeySave, deviceLogins, playlistsImport, playlistsAdopt } from './profiles.js';
+import { manage, catalogFor, profileSave, profileRemove, profilePin, profileVisibility, deviceSetProfiles, deviceStop, vaultKey, accountKeySave, deviceLogins, playlistsImport, playlistsAdopt, playlistsJoin } from './profiles.js';
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse,
@@ -467,6 +467,7 @@ export async function handleAccountApi(request, env, realUrl) {
     case '/api/account/playlists/retry': return playlistsRetry(request, env, user);
     case '/api/account/playlists/import': return playlistsImport(request, env, user);
     case '/api/account/playlists/adopt': return playlistsAdopt(request, env, user);
+    case '/api/account/playlists/join': return playlistsJoin(request, env, user);
     case '/api/account/playlists/remove': return playlistsRemove(request, env, user);
     case '/api/account/playlists/order': return playlistsOrder(request, env, user);
     case '/api/account/settings': return settings(request, env, user);

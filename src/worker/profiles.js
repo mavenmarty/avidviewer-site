@@ -591,6 +591,37 @@ export async function playlistsImport(request, env, user) {
 }
 
 /**
+ * Dec 7, 2026 (owner): a playlist added on a device that has the same login as one already in the account (compared in
+ * the browser, which alone can open logins) becomes that account playlist instead of a second copy. The device keeps
+ * its copy and everything in it, and learns which account playlist it is (as with Add to account); its profiles get
+ * the account playlist if they didn't have it.
+ */
+export async function playlistsJoin(request, env, user) {
+  const b = await body(request);
+  const devId = clip(b?.deviceId, 40), localId = clip(b?.localId, 60), pid = clip(b?.playlistId, 40);
+  const row = await env.DB.prepare(`SELECT dp.remote_id FROM device_playlists dp JOIN devices d ON d.id = dp.device_id
+      WHERE dp.device_id = ?1 AND dp.local_id = ?2 AND dp.user_id = ?3 AND d.revoked_at IS NULL AND d.managed_at IS NOT NULL`).bind(devId, localId, user.id).first();
+  if (!row) return json({ error: 'That playlist is no longer on the device.' }, 404);
+  if (row.remote_id) return json({ ok: true, already: true });
+  const acct = await env.DB.prepare('SELECT id, name FROM account_playlists WHERE id = ?1 AND user_id = ?2 AND removing = 0').bind(pid, user.id).first();
+  if (!acct) return json({ error: 'That playlist is no longer in your account.' }, 404);
+  // The device already has the account's copy too: two playlists there with one login. Nothing to join from here;
+  // the page asks the person to remove the device's own copy on the TV.
+  if (await env.DB.prepare("SELECT 1 FROM playlist_targets WHERE playlist_id = ?1 AND device_id = ?2 AND action != 'remove'").bind(acct.id, devId).first()) {
+    return json({ ok: true, both: true, name: acct.name });
+  }
+  const profs = (await env.DB.prepare('SELECT profile_id FROM device_profiles WHERE device_id = ?1').bind(devId).all()).results.map((r) => r.profile_id);
+  const now = Date.now();
+  const stmts = [];
+  for (const p of profs) stmts.push(env.DB.prepare('INSERT OR IGNORE INTO profile_playlists (profile_id, playlist_id, user_id) VALUES (?1, ?2, ?3)').bind(p, acct.id, user.id));
+  stmts.push(env.DB.prepare(`INSERT INTO playlist_targets (playlist_id, device_id, user_id, profiles, action, payload, version, status, error, updated_at, local_id)
+    VALUES (?1, ?2, ?3, ?4, 'update', NULL, 1, 'waiting', NULL, ?5, ?6)`).bind(acct.id, devId, user.id, JSON.stringify(profs.slice().sort()), now, localId));
+  stmts.push(env.DB.prepare('UPDATE device_playlists SET remote_id = ?1 WHERE device_id = ?2 AND local_id = ?3').bind(acct.id, devId, localId));
+  await env.DB.batch(stmts);
+  return json({ ok: true, name: acct.name, pending: await reconcile(env, user.id) });
+}
+
+/**
  * "Add to account": a playlist added on a device becomes an account playlist, given to that device's profiles. The device
  * keeps its copy (and everything about it) and just learns which account playlist it is; other devices with those
  * profiles then get it like any account playlist.
