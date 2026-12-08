@@ -1393,7 +1393,10 @@
     var parent = check('Parent (its PIN unlocks any profile on the TV)', q.parent); parent.hidden = q.kids;
     add(f, el('h2', null, 'Name, PIN and colour'), name, add(el('label', 'fld', 'Colour'), colorPicker(color, function (i) { color = i; })), parent);
     var pin = pinPair(q.hasPin ? 'Change PIN' : 'PIN (4 digits)'); pin.hidden = q.kids;
-    if (!q.kids) add(f, pin, el('p', 'fineprint', q.hasPin ? 'Leave empty to keep the current PIN. You don\'t need the old one while you\'re signed in.' : 'Optional unless your account has a Kids profile.'));
+    // Dec 8, 2026 (owner): a PIN can be taken off without removing the profile.
+    var noPin = check('Remove the PIN (' + q.name + ' opens without one)', false, function (v) { pin.hidden = v; pinNote.hidden = v; });
+    var pinNote = el('p', 'fineprint', q.hasPin ? 'Leave empty to keep the current PIN. You don\'t need the old one while you\'re signed in.' : 'Optional: a PIN stops others opening this profile on the TV.');
+    if (!q.kids) { add(f, pin, pinNote); if (q.hasPin) f.appendChild(noPin); }
     add(f, el('h2', null, 'Playlists'));
     if (!S.playlists.length) { var x = el('p', 'soft', 'No playlists in your account yet. '); var a = el('a', null, 'Add a playlist'); a.href = '/playlists/#new'; add(f, add(x, a)); }
     S.playlists.filter(function (p) { return !p.removing; }).forEach(function (p) {
@@ -1418,7 +1421,8 @@
       e.preventDefault();
       var n = name.input.value.trim(); if (!n) return say('Give the profile a name.', true);
       var data = { id: q.id, name: n, kids: q.kids, parent: parent.input.checked, color: color, playlists: plays, devices: devs };
-      if (!q.kids && !pin.empty()) { var pr = pin.problem(); if (pr) return say(pr, true); data.pin = await pinHash(pin.value()); }
+      if (!q.kids && q.hasPin && noPin.input.checked) data.pin = '';
+      else if (!q.kids && !pin.empty()) { var pr = pin.problem(); if (pr) return say(pr, true); data.pin = await pinHash(pin.value()); }
       sv.disabled = true; say('Saving…');
       var r = await post('/api/account/profiles/save', data);
       sv.disabled = false;
