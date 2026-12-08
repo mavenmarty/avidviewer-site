@@ -208,9 +208,17 @@ export async function liveOrderFor(env, userId) {
 
 export async function playlistsRemove(request, env, user) {
   const b = await body(request);
-  const id = clip(b?.id, 40);
-  const own = await env.DB.prepare('SELECT id FROM account_playlists WHERE id = ?1 AND user_id = ?2').bind(id, user.id).first();
-  if (!own) return json({ ok: true });
+  await removeAccountPlaylist(env, user.id, clip(b?.id, 40));
+  return json({ ok: true });
+}
+
+/**
+ * Takes a playlist out of an account (the account's Remove, and Admin › People › Playlists › Remove, Dec 7, 2026):
+ * devices that have it are told to remove it, and it's deleted once they have. Returns false when it isn't there.
+ */
+export async function removeAccountPlaylist(env, userId, id) {
+  const own = await env.DB.prepare('SELECT id FROM account_playlists WHERE id = ?1 AND user_id = ?2').bind(id, userId).first();
+  if (!own) return false;
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare('UPDATE account_playlists SET removing = 1, vault = NULL, updated_at = ?1 WHERE id = ?2').bind(now, id),
@@ -222,6 +230,21 @@ export async function playlistsRemove(request, env, user) {
     env.DB.prepare(`UPDATE playlist_targets SET action = 'remove', payload = NULL, version = version + 1, status = 'waiting', error = NULL,
       updated_at = ?1 WHERE playlist_id = ?2`).bind(now, id),
     env.DB.prepare(`DELETE FROM account_playlists WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM playlist_targets WHERE playlist_id = ?1)`).bind(id),
+    env.DB.prepare('UPDATE reseller_lines SET playlist_id = NULL WHERE playlist_id = ?1').bind(id),
   ]);
-  return json({ ok: true });
+  return true;
+}
+
+/** Renames an account's playlist (Admin, Dec 7, 2026); devices that have it get the new name at their next check. */
+export async function renameAccountPlaylist(env, userId, id, name) {
+  const own = await env.DB.prepare('SELECT id FROM account_playlists WHERE id = ?1 AND user_id = ?2 AND removing = 0').bind(id, userId).first();
+  if (!own) return 'That playlist is no longer in the account.';
+  const now = Date.now();
+  const r = await env.DB.prepare(`UPDATE account_playlists SET name = ?1, updated_at = ?2 WHERE id = ?3
+      AND NOT EXISTS (SELECT 1 FROM account_playlists o WHERE o.user_id = ?4 AND o.id != ?3 AND o.removing = 0 AND lower(o.name) = lower(?1))`)
+    .bind(name, now, id, userId).run();
+  if (!r.meta?.changes) return `The account already has a playlist called ${name}.`;
+  await env.DB.prepare(`UPDATE playlist_targets SET action = 'update', version = version + 1, status = 'waiting', error = NULL, updated_at = ?1
+    WHERE playlist_id = ?2 AND action != 'remove' AND status IN ('done', 'failed')`).bind(now, id).run();
+  return null;
 }

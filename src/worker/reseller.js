@@ -541,18 +541,23 @@ async function adminAddLine(request, env, admin, audit) {
   const akey = await env.DB.prepare('SELECT pubkey FROM account_keys WHERE user_id = ?1').bind(u.id).first();
   const stmts = [];
   let delivered;
+  // Dec 7, 2026: the name check and the insert are one statement, so the same request sent several times at once
+  // (nine copies of one playlist were made this way) adds it only once.
+  const NOT_TAKEN = 'WHERE NOT EXISTS (SELECT 1 FROM account_playlists o WHERE o.user_id = ?2 AND o.removing = 0 AND lower(o.name) = lower(?3))';
+  let ins;
   if (akey?.pubkey) {
     const sealed = await sealFor(akey.pubkey, playlist, 'avidviewer-account:v1');
-    stmts.push(env.DB.prepare('INSERT INTO account_playlists (id, user_id, name, type, vault, sealed, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?6)')
-      .bind(id, u.id, name, 'xtream', JSON.stringify(sealed), now));
+    ins = await env.DB.prepare(`INSERT INTO account_playlists (id, user_id, name, type, vault, sealed, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, NULL, ?5, ?6, ?6 ${NOT_TAKEN}`)
+      .bind(id, u.id, name, 'xtream', JSON.stringify(sealed), now).run();
     delivered = 'account';
   } else {
-    stmts.push(env.DB.prepare('INSERT INTO account_playlists (id, user_id, name, type, vault, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?5)')
-      .bind(id, u.id, name, 'xtream', now));
+    ins = await env.DB.prepare(`INSERT INTO account_playlists (id, user_id, name, type, vault, created_at, updated_at) SELECT ?1, ?2, ?3, ?4, NULL, ?5, ?5 ${NOT_TAKEN}`)
+      .bind(id, u.id, name, 'xtream', now).run();
     const profs = (await env.DB.prepare('SELECT id FROM profiles WHERE user_id = ?1').bind(u.id).all()).results;
     for (const p of profs) stmts.push(env.DB.prepare('INSERT INTO profile_playlists (profile_id, playlist_id, user_id) VALUES (?1, ?2, ?3)').bind(p.id, id, u.id));
     delivered = 'devices';
   }
+  if (!ins.meta?.changes) return json({ error: `That account already has a playlist called ${name}.${made ? ' The new line was made in the panel; add it again as an Existing line with another name.' : ''}` }, 409);
   if (lineId) {
     stmts.push(env.DB.prepare(
       `INSERT INTO reseller_lines (user_id, line_id, name, expires_at, enabled, checked_at, created_at, playlist_id, trial) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)

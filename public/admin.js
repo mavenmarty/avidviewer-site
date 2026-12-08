@@ -23,7 +23,7 @@
   var ACTIONS = {
     'map.suggest': 'Applied or undid suggested fixes in a shared map',
     'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
-    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line' };
+    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line', playlist_rename: 'Renamed a playlist', playlist_remove: 'Removed a playlist' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
   var LENGTHS = [['7d', '7 days'], ['1m', '1 month'], ['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['perpetual', 'Perpetual']];
@@ -243,6 +243,39 @@
         box.appendChild(ll);
       }
 
+      // Dec 7, 2026 (owner): every playlist in the account, with Rename and Remove. Logins stay locked; only names show.
+      var apl = d.accountPlaylists || [];
+      box.appendChild(el('h3', null, 'Playlists' + (apl.length ? ' · ' + apl.length : '')));
+      var pul = el('ul', 'rows');
+      if (!apl.length) pul.appendChild(el('li', 'soft', 'No playlists in the account.'));
+      var seen = {};
+      apl.forEach(function (p) { var k = p.name.toLowerCase(); seen[k] = (seen[k] || 0) + 1; });
+      apl.forEach(function (p) {
+        var li = el('li'); li.appendChild(el('span', seen[p.name.toLowerCase()] > 1 ? 'adm-warn' : null, p.name + (seen[p.name.toLowerCase()] > 1 ? ' (same name as another)' : '')));
+        li.appendChild(el('span', 'soft', [p.type === 'm3u' ? 'M3U' : 'Xtream', 'added ' + when(p.createdAt), plural(p.profiles, 'profile'),
+          p.onDevices ? 'on ' + plural(p.onDevices, 'device') : 'on no device yet', p.waiting ? p.waiting + ' waiting' : '', p.line ? 'reseller line ' + p.line : '',
+          p.removing ? 'being removed' : ''].filter(Boolean).join(' · ')));
+        if (!p.removing) {
+          var rn = el('button', 'linkish', 'Rename'); rn.type = 'button';
+          rn.addEventListener('click', function () {
+            var v = prompt('New name for “' + p.name + '”', p.name);
+            if (v === null || !v.trim() || v.trim() === p.name) return;
+            ask('Rename this playlist?', '“' + p.name + '” becomes “' + v.trim() + '” in ' + u.email + '’s account and on its devices at their next check.', false, false, function (reason) {
+              return post('/api/admin/playlist/rename', { userId: u.id, id: p.id, name: v.trim(), reason: reason });
+            }, id);
+          });
+          var rm = el('button', 'linkish adm-danger', 'Remove'); rm.type = 'button';
+          rm.addEventListener('click', function () {
+            ask('Remove “' + p.name + '”?', 'Takes it out of ' + u.email + '’s account and every profile. ' + (p.onDevices ? 'The ' + plural(p.onDevices, 'device') + ' that have it remove it at their next check; it stays listed as being removed until they do.' : 'No device has it yet, so it goes at once.') + (p.line ? ' The reseller line stays; it just no longer points at this playlist.' : '') + ' This can\'t be undone.', false, false, function (reason) {
+              return post('/api/admin/playlist/remove', { userId: u.id, id: p.id, reason: reason });
+            }, id);
+          });
+          li.appendChild(rn); li.appendChild(rm);
+        }
+        pul.appendChild(li);
+      });
+      box.appendChild(pul);
+
       // lines confirmed in this account: renew (from your credits, at a device's next check-in), turn on/off.
       var s8 = d.reseller || { lines: [], renewals: [] };
       if (s8.lines.length || s8.renewals.length || s8.on) {
@@ -396,12 +429,20 @@
     $('adm-d-reason').value = ''; $('adm-d-confirm').value = ''; $('adm-d-confirm-wrap').hidden = !needConfirm;
     $('adm-d-reason').placeholder = reasonOptional ? 'Optional' : 'Required';
     dlg.showModal();
+    // Dec 7, 2026: one run at a time; a second tap or Enter while it's working does nothing (it made nine playlists).
+    var busy = false;
     $('adm-form').onsubmit = function (e) {
       if (e.submitter && e.submitter.value === 'cancel') return;
       e.preventDefault();
+      if (busy) return;
       var reason = $('adm-d-reason').value.trim();
       if (!reasonOptional && reason.length < 3) { $('adm-d-err').textContent = 'Give a reason; it goes in the audit log.'; return; }
-      run(reason, $('adm-d-confirm').value).then(function (r) {
+      busy = true;
+      var btns = $('adm-form').querySelectorAll('button:not([value=cancel])');
+      btns.forEach(function (x) { x.disabled = true; });
+      $('adm-d-err').textContent = 'Working…';
+      Promise.resolve(run(reason, $('adm-d-confirm').value)).catch(function (x) { return { _ok: false, error: String(x && x.message || x) }; }).then(function (r) {
+        busy = false; btns.forEach(function (x) { x.disabled = false; }); $('adm-d-err').textContent = '';
         if (!r._ok) { $('adm-d-err').textContent = r.error || "That didn't work."; return; }
         dlg.close();
         loadUsers();
