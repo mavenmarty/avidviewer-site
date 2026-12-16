@@ -242,7 +242,65 @@ async function tvCatalog(request, env) {
   if (prev?.data) await carryFixes(env, pl, prev.data, live).catch(() => {});
   await env.DB.prepare(`INSERT INTO playlist_catalogs (playlist_id, user_id, data, updated_at, map_id) VALUES (?1, ?2, ?3, ?4, ?5)
     ON CONFLICT(playlist_id) DO UPDATE SET data = ?3, updated_at = ?4, map_id = ?5`).bind(pl, d.user_id, data, Date.now(), mapId).run();
+  if (prev?.data) await hideNewCategories(env, d.user_id, pl, prev.data, JSON.parse(data)).catch(() => {});
   return json({ ok: true });
+}
+
+/** The category names of each kind in a catalog: {live, movie, series}. */
+function catalogNames(c) {
+  return {
+    live: (c?.live || []).map((g) => g?.n).filter(Boolean),
+    movie: (c?.movie || []).map((x) => x?.[0]).filter(Boolean),
+    series: (c?.series || []).map((x) => x?.[0]).filter(Boolean),
+  };
+}
+
+/**
+ * Dec 16, 2026 (owner): categories new in playlist [pl] since its last catalog are hidden for the profiles with "New
+ * categories start hidden" that see it. The account's change is newer than anything the TVs had, so they take it.
+ */
+export async function hideNewCategories(env, userId, pl, prevData, next) {
+  let prev; try { prev = typeof prevData === 'string' ? JSON.parse(prevData) : prevData; } catch { return 0; }
+  const was = catalogNames(prev), now = catalogNames(next);
+  const added = {};
+  let any = false;
+  for (const k of ['live', 'movie', 'series']) {
+    const old = new Set(was[k]);
+    // A kind the old catalog didn't have at all (movies switched on later) isn't "new categories".
+    added[k] = was[k].length ? now[k].filter((n) => !old.has(n)) : [];
+    if (added[k].length) any = true;
+  }
+  if (!any) return 0;
+  const profs = (await env.DB.prepare(`SELECT p.id FROM profiles p JOIN profile_playlists pp ON pp.profile_id = p.id
+      WHERE p.user_id = ?1 AND p.hide_new = 1 AND p.kids = 0 AND pp.playlist_id = ?2`).bind(userId, pl).all()).results;
+  const at = Date.now();
+  const stmts = [];
+  for (const { id } of profs) {
+    const row = await env.DB.prepare('SELECT data FROM profile_visibility WHERE profile_id = ?1 AND playlist_id = ?2').bind(id, pl).first();
+    let cur; try { cur = row ? JSON.parse(row.data) : null; } catch { cur = null; }
+    const vis = cleanVis(cur);
+    let changed = false;
+    for (const k of ['live', 'movie', 'series']) {
+      const have = new Set(vis.hidden[k]);
+      for (const n of added[k]) if (!have.has(n)) { vis.hidden[k].push(n); changed = true; }
+    }
+    if (!changed) continue;
+    stmts.push(env.DB.prepare(`INSERT INTO profile_visibility (profile_id, playlist_id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
+      ON CONFLICT(profile_id, playlist_id) DO UPDATE SET data = ?4, updated_at = ?5`).bind(id, pl, userId, JSON.stringify(vis), at));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  return stmts.length;
+}
+
+/** Dec 16, 2026: turns "New categories start hidden" on or off for a (grown-up) profile. */
+export async function profileHideNew(request, env, user) {
+  const b = await body(request);
+  const id = clip(b?.profileId, 40);
+  const p = await env.DB.prepare('SELECT kids FROM profiles WHERE id = ?1 AND user_id = ?2').bind(id, user.id).first();
+  if (!p) return json({ error: 'That profile is no longer in your account.' }, 404);
+  if (p.kids) return json({ error: 'A Kids profile only ever sees the categories you allow.' }, 400);
+  await env.DB.prepare('UPDATE profiles SET hide_new = ?1, updated_at = ?2 WHERE id = ?3').bind(b?.on ? 1 : 0, Date.now(), id).run();
+  return json({ ok: true, hideNew: Boolean(b?.on) });
 }
 
 async function tvPlaying(request, env) {
@@ -359,7 +417,7 @@ export async function manage(env, user) {
       WHERE user_id = ?1 AND revoked_at IS NULL ORDER BY created_at`).bind(uid).all(),
     env.DB.prepare('SELECT id, name, type, updated_at, removing, live_rank, (vault IS NOT NULL) AS kept, (sealed IS NOT NULL AND vault IS NULL) AS waiting FROM account_playlists WHERE user_id = ?1 ORDER BY live_rank IS NULL, live_rank, name').bind(uid).all(),
     env.DB.prepare('SELECT playlist_id, device_id, profiles, action, status, error, updated_at FROM playlist_targets WHERE user_id = ?1').bind(uid).all(),
-    env.DB.prepare('SELECT id, name, kids, parent, color, (pin IS NOT NULL) AS has_pin, sort, history_off FROM profiles WHERE user_id = ?1 ORDER BY sort, created_at').bind(uid).all(),
+    env.DB.prepare('SELECT id, name, kids, parent, color, (pin IS NOT NULL) AS has_pin, sort, history_off, hide_new FROM profiles WHERE user_id = ?1 ORDER BY sort, created_at').bind(uid).all(),
     env.DB.prepare('SELECT profile_id, playlist_id FROM profile_playlists WHERE user_id = ?1').bind(uid).all(),
     env.DB.prepare('SELECT device_id, profile_id FROM device_profiles WHERE user_id = ?1').bind(uid).all(),
     env.DB.prepare('SELECT profile_id, playlist_id, data FROM profile_visibility WHERE user_id = ?1').bind(uid).all(),
@@ -395,7 +453,7 @@ export async function manage(env, user) {
       })),
     })),
     profiles: profs.results.map((p) => ({
-      id: p.id, name: p.name, kids: Boolean(p.kids), parent: Boolean(p.parent), color: p.color, hasPin: Boolean(p.has_pin), historyOff: Boolean(p.history_off),
+      id: p.id, name: p.name, kids: Boolean(p.kids), parent: Boolean(p.parent), color: p.color, hasPin: Boolean(p.has_pin), historyOff: Boolean(p.history_off), hideNew: Boolean(p.hide_new),
       playlists: pp.results.filter((x) => x.profile_id === p.id).map((x) => x.playlist_id),
       devices: dp.results.filter((x) => x.profile_id === p.id).map((x) => x.device_id),
       visibility: Object.fromEntries(vis.results.filter((v) => v.profile_id === p.id).map((v) => [v.playlist_id, JSON.parse(v.data)])),

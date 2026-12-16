@@ -1446,6 +1446,15 @@
     var area = el('div');
     add(vis, add(el('label', 'fld', 'Playlist'), sel), area);
     b.appendChild(vis);
+    // Dec 16, 2026 (owner): new categories from the provider stay hidden for a profile set up to show only a few.
+    if (!q.kids) {
+      var hn = el('section', 'mg-card'); b.appendChild(hn);
+      add(hn, check('New categories start hidden for ' + q.name, Boolean(q.hideNew), async function (onNow) {
+        var x = await post('/api/account/profiles/hide-new', { profileId: q.id, on: onNow });
+        if (!x._ok) { say(x.error || 'Couldn’t change it.', true); route(); return; }
+        q.hideNew = onNow; say(onNow ? 'On: categories a provider adds stay hidden for ' + q.name + '.' : 'Off: new categories show for ' + q.name + '.');
+      }), el('p', 'fineprint', 'For a profile that shows only a few categories. When a provider adds a category to one of ' + q.name + '’s playlists, it’s hidden for ' + q.name + ' straight away; show it here if you want it.'));
+    }
     var shownPl = sel.value;
     sel.addEventListener('change', function () {
       if (!leaveOk()) { sel.value = shownPl; return; }

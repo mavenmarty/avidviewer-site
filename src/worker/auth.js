@@ -26,7 +26,7 @@ import { deviceBeta } from './beta.js';
 import { grantTrial, licenseFor } from './licenses.js';
 import { accountTroubleshooting, accountRequest } from './reseller.js';
 import { accountReports, accountReport, accountReportNote } from './reports.js';
-import { manage, catalogFor, profileSave, profileRemove, profilePin, profileVisibility, deviceSetProfiles, deviceStop, vaultKey, accountKeySave, deviceLogins, playlistsImport, playlistsAdopt, playlistsJoin } from './profiles.js';
+import { manage, catalogFor, profileSave, profileRemove, profilePin, profileHideNew, profileVisibility, deviceSetProfiles, deviceStop, vaultKey, accountKeySave, deviceLogins, playlistsImport, playlistsAdopt, playlistsJoin } from './profiles.js';
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
   generateAuthenticationOptions, verifyAuthenticationResponse,
@@ -445,6 +445,7 @@ export async function handleAccountApi(request, env, realUrl) {
     case '/api/account/profiles/save': return profileSave(request, env, user);
     case '/api/account/profiles/remove': return profileRemove(request, env, user);
     case '/api/account/profiles/pin': return profilePin(request, env, user);
+    case '/api/account/profiles/hide-new': return profileHideNew(request, env, user);
     case '/api/account/profiles/visibility': return profileVisibility(request, env, user);
     case '/api/account/devices/profiles': return deviceSetProfiles(request, env, user);
     case '/api/account/devices/stop': return deviceStop(request, env, user);
