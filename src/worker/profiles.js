@@ -322,6 +322,33 @@ async function tvPlaying(request, env) {
   return json({ ok: true, stop: false });
 }
 
+/**
+ * Dec 16, 2026 (owner): the provider refused a stream with HTTP 458 (the subscription's streams are all in use). Which
+ * other devices of this account are playing that playlist now (name and profile, never what), and with stop: true, asks
+ * them to stop (as Watching now › Stop stream does). They stop at their next check, within about 15 s.
+ */
+async function tvInUse(request, env) {
+  const [d, no] = await tvDevice(request, env); if (no) return no;
+  const b = await body(request);
+  const pl = clip(b?.playlistId, 40);
+  const now = Date.now();
+  const rows = (await env.DB.prepare(`SELECT id, name, playing, stop_at FROM devices
+      WHERE user_id = ?1 AND id <> ?2 AND revoked_at IS NULL AND playing IS NOT NULL AND playing_at > ?3`)
+    .bind(d.user_id, d.id, now - PLAYING_FRESH).all()).results;
+  const others = [];
+  for (const r of rows) {
+    let pg; try { pg = JSON.parse(r.playing); } catch { continue; }
+    if (!pl || pg?.playlistId !== pl) continue;
+    others.push({ id: r.id, name: r.name || 'Another device', profile: pg.profile || null, stopping: Boolean(r.stop_at) });
+  }
+  let stopped = 0;
+  if (b?.stop && others.length) {
+    await env.DB.batch(others.map((o) => env.DB.prepare('UPDATE devices SET stop_at = ?1 WHERE id = ?2 AND user_id = ?3 AND playing IS NOT NULL').bind(now, o.id, d.user_id)));
+    stopped = others.length;
+  }
+  return json({ ok: true, others: others.map(({ name, profile, stopping }) => ({ name, profile, stopping: stopping || Boolean(b?.stop) })), stopped });
+}
+
 const SEALED_MAX = 4000;
 const sealedEnv = (x) => x && typeof x === 'object' && x.v === 1 && typeof x.epk === 'string' && typeof x.iv === 'string' && typeof x.ct === 'string'
   && JSON.stringify(x).length <= SEALED_MAX;
@@ -398,6 +425,7 @@ export async function handleProfileTvApi(request, env, p) {
   if (p === '/api/tv/playlists' && request.method === 'POST') return tvPlaylists(request, env);
   if (p === '/api/tv/catalog' && request.method === 'POST') return tvCatalog(request, env);
   if (p === '/api/tv/playing' && request.method === 'POST') return tvPlaying(request, env);
+  if (p === '/api/tv/in-use' && request.method === 'POST') return tvInUse(request, env);
   return null;
 }
 
