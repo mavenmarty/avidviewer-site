@@ -63,7 +63,7 @@ export async function deviceBeta(request, env, user) {
  * request, and if the API still refuses, the public releases feed (releases.atom, not limited that way) is read.
  */
 async function betaBuilds(env) {
-  const api = `https://api.github.com/repos/${REPO}/releases?per_page=30`;
+  const api = `https://api.github.com/repos/${REPO}/releases?per_page=60`;
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   const key = new Request(api);
   let r = cache ? await cache.match(key) : null;
@@ -72,7 +72,7 @@ async function betaBuilds(env) {
     if (env && env.GITHUB_TOKEN) headers.Authorization = 'Bearer ' + env.GITHUB_TOKEN;
     const live = await fetch(api, { headers });
     if (live.ok) {
-      const list = (await live.json()).filter((x) => x.prerelease).map((x) => ({ tag: x.tag_name, at: x.published_at }));
+      const list = (await live.json()).filter((x) => !x.draft).map((x) => ({ tag: x.tag_name, at: x.published_at }));
       r = new Response(JSON.stringify(list), { headers: { 'content-type': 'application/json', 'cache-control': 'max-age=300' } });
     } else {
       const feed = await fetch(`https://github.com/${REPO}/releases.atom`, { headers: { 'User-Agent': 'avidviewer.app' } });
@@ -89,9 +89,22 @@ async function betaBuilds(env) {
     if (cache) await cache.put(key, r.clone());
   }
   const list = await r.json();
+  // Dec 15, 2026: only betas of versions not released yet. Once 1.32.2 is public, its betas leave the list.
+  const released = list.map((x) => PUBLIC_TAG.exec(x.tag)?.[1]).filter(Boolean).reduce((a, v) => (!a || newerVersion(v, a) ? v : a), null);
   return list.filter((x) => BETA_TAG.test(x.tag))
+    .filter((x) => !released || newerVersion(BETA_TAG.exec(x.tag)[1], released))
     .map((x) => ({ tag: x.tag, name: betaName(x.tag), publishedAt: x.at, build: Number(BETA_TAG.exec(x.tag)[3]) }))
     .sort((a, b) => b.build - a.build);
+}
+
+/** Public releases are tagged v<version>.<build> ("v1.32.1.661"). */
+export const PUBLIC_TAG = /^v(\d+\.\d+\.\d+)\.\d+$/;
+
+/** Whether version [a] ("1.32.2") is newer than [b] ("1.32.1"). */
+export function newerVersion(a, b) {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+  return false;
 }
 
 export async function adminBeta(env) {
