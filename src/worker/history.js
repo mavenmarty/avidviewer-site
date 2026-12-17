@@ -7,8 +7,13 @@
 //
 // Device (Bearer token):
 //   POST /api/tv/history {profiles:[{id, since, put:[{item, blob|null, at}], discover:{blob, at, base?}?}]}
+//       seal?:[{deviceId, sealed:{epk, iv, ct}}]   (Dec 17, 2026: the history key locked by this TV for a new TV)
 //     → {enabled, key (the history key sealed for this device, or null), tmdb:{blob, at}|null,
-//        profiles:[{id, enabled, seq, items:[{item, blob|null, at}], discover:{blob, at}|null, discoverOk?}]}
+//        profiles:[{id, enabled, seq, items:[{item, blob|null, at}], discover:{blob, at}|null, discoverOk?}],
+//        needKey?:[{id, pubkey}]   (the account's TVs still without the key, for a TV that has it to lock it for them)}
+//   Dec 17, 2026 (GitHub #67): a new TV used to wait for the owner to unlock once on the website with the passkey;
+//   until then it had no My List, Discover or TMDB key. A TV that has the key now locks it for the new TV with that
+//   TV's public key, the same way the browser does, so this site still never sees the key.
 // Account (signed in): history (GET), history/put, history/key, history/devices, history/seal, profiles/history,
 //   discover, tmdb.
 
@@ -89,11 +94,19 @@ async function tvHistory(request, env) {
     });
   }
   const key = await env.DB.prepare('SELECT sealed FROM device_history_keys WHERE device_id = ?1 AND user_id = ?2').bind(d.id, d.user_id).first();
+  let needKey;
+  if (key) {
+    // Locked for other TVs by this one (it has the key): kept only for the account's own linked TVs.
+    if (Array.isArray(b.seal) && b.seal.length) await sealFor(env, d.user_id, b.seal.filter((it) => it?.deviceId !== d.id));
+    needKey = (await env.DB.prepare(`SELECT id, pubkey FROM devices WHERE user_id = ?1 AND revoked_at IS NULL AND pubkey IS NOT NULL AND id != ?2
+        AND id NOT IN (SELECT device_id FROM device_history_keys WHERE user_id = ?1) LIMIT 20`).bind(d.user_id, d.id).all()).results;
+  }
   const sec = await env.DB.prepare('SELECT tmdb, updated_at FROM account_secrets WHERE user_id = ?1').bind(d.user_id).first();
   return json({
     enabled, key: key ? parse(key.sealed) : null,
     tmdb: sec ? { blob: sec.tmdb, at: sec.updated_at } : null,
     profiles: out,
+    ...(needKey && needKey.length ? { needKey } : {}),
   });
 }
 
@@ -156,17 +169,23 @@ export async function historyDevices(env, user) {
 
 export async function historySeal(request, env, user) {
   const b = await body(request);
+  const n = await sealFor(env, user.id, Array.isArray(b?.items) ? b.items : []);
+  return json({ ok: true, sealed: n });
+}
+
+/** Keeps history keys locked for the account's linked devices (by the browser or by a TV that has the key). */
+async function sealFor(env, userId, items) {
   const stmts = [];
-  for (const it of Array.isArray(b?.items) ? b.items.slice(0, 50) : []) {
+  for (const it of items.slice(0, 50)) {
     const s = it?.sealed;
     if (!s || typeof s !== 'object' || ![s.epk, s.iv, s.ct].every((x) => typeof x === 'string' && x.length < 2000)) continue;
-    const dev = await env.DB.prepare('SELECT id FROM devices WHERE id = ?1 AND user_id = ?2 AND revoked_at IS NULL').bind(clip(it.deviceId, 40), user.id).first();
+    const dev = await env.DB.prepare('SELECT id FROM devices WHERE id = ?1 AND user_id = ?2 AND revoked_at IS NULL').bind(clip(it.deviceId, 40), userId).first();
     if (!dev) continue;
     stmts.push(env.DB.prepare(`INSERT INTO device_history_keys (device_id, user_id, sealed, created_at) VALUES (?1, ?2, ?3, ?4)
-      ON CONFLICT(device_id) DO NOTHING`).bind(dev.id, user.id, JSON.stringify({ v: 1, epk: s.epk, iv: s.iv, ct: s.ct }), Date.now()));
+      ON CONFLICT(device_id) DO NOTHING`).bind(dev.id, userId, JSON.stringify({ v: 1, epk: s.epk, iv: s.iv, ct: s.ct }), Date.now()));
   }
   if (stmts.length) await env.DB.batch(stmts);
-  return json({ ok: true, sealed: stmts.length });
+  return stmts.length;
 }
 
 /** A profile's places on every TV, or only on each TV (off deletes what the account holds). */

@@ -83,6 +83,20 @@ export async function tvPostal(env, userId) {
   return u?.postal_at ? { code: u.postal_code || '', at: u.postal_at } : null;
 }
 
+/**
+ * Dec 17, 2026 (GitHub #67): POST /api/tv/postal {code} — a postal code chosen on a TV (Settings › Location & weather)
+ * becomes the account's, so a TV added later starts with it (it reaches the others through /api/tv/me). '' removes it.
+ */
+export async function tvPostalSave(request, env, d) {
+  if (!d) return json({ error: 'This device is not linked.' }, 401);
+  const b = await body(request);
+  const code = typeof b?.code === 'string' ? b.code.trim().toUpperCase() : null;
+  if (code === null || (code && !POSTAL.test(code))) return json({ error: 'Enter a postal code, like 58102.' }, 400);
+  const at = Date.now();
+  await env.DB.prepare('UPDATE users SET postal_code = ?1, postal_at = ?2 WHERE id = ?3').bind(code || null, at, d.user_id).run();
+  return json({ ok: true, postal: { code, at } });
+}
+
 /** For Needs your attention: unfinished setup, only for accounts that started it on /start/. */
 export async function setupAttention(env, uid) {
   const s = await setupStatus(env, uid);

@@ -15,7 +15,7 @@
 // TV routes take no cookies and no Origin header (they come from the app, not a browser).
 
 import { announcementsFor, tvAnnouncementSeen } from './announcements.js';
-import { tvPostal } from './setup.js';
+import { tvPostal, tvPostalSave } from './setup.js';
 import { handlePlaylistTvApi, liveOrderFor } from './playlists.js';
 import { handleProfileTvApi } from './profiles.js';
 import { handleListsTvApi } from './lists.js';
@@ -231,6 +231,7 @@ export async function handleTvApi(request, env, realUrl) {
   const s8 = await handleResellerTvApi(request, env, p);
   if (s8) return s8;
   if (p === '/api/tv/me') return request.method === 'GET' ? tvMe(request, env) : json({ error: 'Use GET.' }, 405);
+  if (p === '/api/tv/postal') return request.method === 'POST' ? tvPostalSave(request, env, await deviceFor(request, env)) : json({ error: 'Use POST.' }, 405);
   if (p === '/api/tv/backups') return request.method === 'GET' ? tvBackupList(request, env) : json({ error: 'Use GET.' }, 405);
   if (p === '/api/tv/backup' && request.method === 'GET') return tvBackupDownload(request, env, url);
   if (request.method !== 'POST') return json({ error: 'Use POST.' }, 405);
