@@ -79,8 +79,13 @@ export async function setupSave(request, env, user) {
 
 /** For /api/tv/me: the postal code set on the website, if any, and when. */
 export async function tvPostal(env, userId) {
-  const u = await env.DB.prepare('SELECT postal_code, postal_at FROM users WHERE id = ?1').bind(userId).first();
-  return u?.postal_at ? { code: u.postal_code || '', at: u.postal_at } : null;
+  const u = await env.DB.prepare('SELECT postal_code, postal_at, suggest_local, suggest_at FROM users WHERE id = ?1').bind(userId).first();
+  if (!u?.postal_at && !u?.suggest_at) return null;
+  // Dec 18, 2026: with "Suggest local channels" as chosen on a TV (suggest/suggestAt; absent when never chosen).
+  return {
+    ...(u.postal_at ? { code: u.postal_code || '', at: u.postal_at } : {}),
+    ...(u.suggest_at ? { suggest: !!u.suggest_local, suggestAt: u.suggest_at } : {}),
+  };
 }
 
 /**
@@ -90,9 +95,14 @@ export async function tvPostal(env, userId) {
 export async function tvPostalSave(request, env, d) {
   if (!d) return json({ error: 'This device is not linked.' }, 401);
   const b = await body(request);
+  const at = Date.now();
+  // Dec 18, 2026: {suggest: true|false} alone saves "Suggest local channels" for the account.
+  if (typeof b?.suggest === 'boolean' && b.code === undefined) {
+    await env.DB.prepare('UPDATE users SET suggest_local = ?1, suggest_at = ?2 WHERE id = ?3').bind(b.suggest ? 1 : 0, at, d.user_id).run();
+    return json({ ok: true, postal: { suggest: b.suggest, suggestAt: at } });
+  }
   const code = typeof b?.code === 'string' ? b.code.trim().toUpperCase() : null;
   if (code === null || (code && !POSTAL.test(code))) return json({ error: 'Enter a postal code, like 58102.' }, 400);
-  const at = Date.now();
   await env.DB.prepare('UPDATE users SET postal_code = ?1, postal_at = ?2 WHERE id = ?3').bind(code || null, at, d.user_id).run();
   return json({ ok: true, postal: { code, at } });
 }
