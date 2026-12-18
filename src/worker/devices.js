@@ -23,6 +23,7 @@ import { handleHistoryTvApi } from './history.js';
 import { json, randomToken, sha256hex, ipOf, body } from './auth.js';
 import { mapsFor, handleMapsTv } from './maps.js';
 import { betaFor } from './beta.js';
+import { handleSoundTimingTv } from './sound.js';
 import { checkEnding } from './licenses.js';
 import { tvMeExtras, handleResellerTvApi } from './reseller.js';
 import { tvReport, tvClaim as tvReportsClaim, wantsLog, tvReportForm, syncBugs, tvVerifyList, tvVerify } from './reports.js';
@@ -231,6 +232,7 @@ export async function handleTvApi(request, env, realUrl) {
   const s8 = await handleResellerTvApi(request, env, p);
   if (s8) return s8;
   if (p === '/api/tv/me') return request.method === 'GET' ? tvMe(request, env) : json({ error: 'Use GET.' }, 405);
+  if (p === '/api/tv/sound-timing') return handleSoundTimingTv(request, env, await deviceFor(request, env));
   if (p === '/api/tv/postal') return request.method === 'POST' ? tvPostalSave(request, env, await deviceFor(request, env)) : json({ error: 'Use POST.' }, 405);
   if (p === '/api/tv/backups') return request.method === 'GET' ? tvBackupList(request, env) : json({ error: 'Use GET.' }, 405);
   if (p === '/api/tv/backup' && request.method === 'GET') return tvBackupDownload(request, env, url);

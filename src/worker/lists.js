@@ -95,15 +95,21 @@ async function tvSync(request, env) {
     if (!myProfiles.has(id)) continue;
     const data = cleanLists(p.data);
     const at = Math.min(now, Number(p.changedAt) || now);
-    const cur = await env.DB.prepare('SELECT data, updated_at FROM profile_lists WHERE profile_id = ?1').bind(id).first();
+    const cur = await env.DB.prepare('SELECT data, updated_at, updated_by FROM profile_lists WHERE profile_id = ?1').bind(id).first();
     const merged = await env.DB.prepare('SELECT 1 FROM device_list_merges WHERE device_id = ?1 AND profile_id = ?2').bind(d.id, id).first();
     let next = null;
     if (!cur) next = data;
     else if (!merged) next = combine(JSON.parse(cur.data), data, at > cur.updated_at);
     else if (at >= cur.updated_at) next = keepSorts(data, JSON.parse(cur.data), 'lists');
     if (next && JSON.stringify(next).length <= MAX_DOC) {
+      // Dec 18, 2026: the version it replaces is kept (prev), so a list a TV shrank by mistake can be put back.
+      const changedDoc = !cur || cur.data !== JSON.stringify(next);
       await env.DB.prepare(`INSERT INTO profile_lists (profile_id, user_id, data, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, ?5)
-        ON CONFLICT(profile_id) DO UPDATE SET data = ?3, updated_at = ?4, updated_by = ?5`).bind(id, d.user_id, JSON.stringify(next), Math.max(at, cur?.updated_at || 0), d.name).run();
+        ON CONFLICT(profile_id) DO UPDATE SET data = ?3, updated_at = ?4, updated_by = ?5,
+          prev = CASE WHEN ?6 THEN profile_lists.data ELSE profile_lists.prev END,
+          prev_at = CASE WHEN ?6 THEN profile_lists.updated_at ELSE profile_lists.prev_at END,
+          prev_by = CASE WHEN ?6 THEN profile_lists.updated_by ELSE profile_lists.prev_by END`)
+        .bind(id, d.user_id, JSON.stringify(next), Math.max(at, cur?.updated_at || 0), d.name, changedDoc ? 1 : 0).run();
     }
     if (!merged) await env.DB.prepare('INSERT OR IGNORE INTO device_list_merges (device_id, profile_id, merged_at) VALUES (?1, ?2, ?3)').bind(d.id, id, now).run();
   }
