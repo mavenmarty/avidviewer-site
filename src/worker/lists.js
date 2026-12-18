@@ -65,6 +65,24 @@ const hashOf = async (data) => (await sha256hex(JSON.stringify(data))).slice(0, 
  * The first sync of a device for a profile: the account's favorites and lists combined with the device's. The newer
  * side's order comes first, then what only the other side has; lists with the same name (case ignored) become one.
  */
+/**
+ * Dec 18, 2026 (owner: a profile's favorites went from many channels to 4, then 0, from TVs that hadn't changed them):
+ * a TV's version that drops most of the favorites, or most of a list it still has, in one go is never a person's
+ * change (they remove channels one at a time; deleting a whole list is allowed). It's refused, and the TV gets the
+ * account's version back. Returns why, or null when the change is fine.
+ */
+export function bigLoss(cur, next) {
+  const lost = (a, b) => { const nb = new Set(b || []); const gone = (a || []).filter((k) => !nb.has(k)).length; return gone >= 5 && gone * 2 > (a || []).length ? gone : 0; };
+  const f = lost(cur?.favorites, next?.favorites);
+  if (f) return `${f} of ${cur.favorites.length} favorites`;
+  for (const l of cur?.lists || []) {
+    const n = (next?.lists || []).find((x) => x.id === l.id);
+    const g = n ? lost(l.keys, n.keys) : 0;
+    if (g) return `${g} of ${l.keys.length} channels in "${l.name}"`;
+  }
+  return null;
+}
+
 export function combine(account, device, deviceNewer) {
   const [a, b] = deviceNewer ? [device, account] : [account, device];
   const join = (x, y) => [...x, ...y.filter((k) => !x.includes(k))];
@@ -101,9 +119,19 @@ async function tvSync(request, env) {
     if (!cur) next = data;
     else if (!merged) next = combine(JSON.parse(cur.data), data, at > cur.updated_at);
     else if (at >= cur.updated_at) next = keepSorts(data, JSON.parse(cur.data), 'lists');
+    const loss = cur && next ? bigLoss(JSON.parse(cur.data), next) : null;
+    if (loss) { console.log(`lists: refused a change from ${d.name} that drops ${loss}`); next = null; }
     if (next && JSON.stringify(next).length <= MAX_DOC) {
-      // Dec 18, 2026: the version it replaces is kept (prev), so a list a TV shrank by mistake can be put back.
+      // Dec 18, 2026: the version it replaces is kept (prev, and the last 30 in profile_lists_history).
       const changedDoc = !cur || cur.data !== JSON.stringify(next);
+      if (cur && changedDoc) {
+        await env.DB.batch([
+          env.DB.prepare(`INSERT INTO profile_lists_history (profile_id, user_id, data, updated_at, updated_by, replaced_at, replaced_by)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`).bind(id, d.user_id, cur.data, cur.updated_at, cur.updated_by || null, now, d.name),
+          env.DB.prepare(`DELETE FROM profile_lists_history WHERE profile_id = ?1 AND rowid NOT IN
+            (SELECT rowid FROM profile_lists_history WHERE profile_id = ?1 ORDER BY replaced_at DESC LIMIT 30)`).bind(id),
+        ]);
+      }
       await env.DB.prepare(`INSERT INTO profile_lists (profile_id, user_id, data, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, ?5)
         ON CONFLICT(profile_id) DO UPDATE SET data = ?3, updated_at = ?4, updated_by = ?5,
           prev = CASE WHEN ?6 THEN profile_lists.data ELSE profile_lists.prev END,
@@ -170,6 +198,11 @@ export async function listsSave(request, env, user) {
   if (!own) return json({ error: 'That profile is no longer in your account.' }, 404);
   const data = cleanLists(b?.data);
   const now = Date.now();
+  const cur = await env.DB.prepare('SELECT data, updated_at, updated_by FROM profile_lists WHERE profile_id = ?1').bind(id).first();
+  if (cur && cur.data !== JSON.stringify(data)) {
+    await env.DB.prepare(`INSERT INTO profile_lists_history (profile_id, user_id, data, updated_at, updated_by, replaced_at, replaced_by)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'the website')`).bind(id, user.id, cur.data, cur.updated_at, cur.updated_by || null, now).run();
+  }
   await env.DB.prepare(`INSERT INTO profile_lists (profile_id, user_id, data, updated_at, updated_by) VALUES (?1, ?2, ?3, ?4, 'the website')
     ON CONFLICT(profile_id) DO UPDATE SET data = ?3, updated_at = ?4, updated_by = 'the website'`).bind(id, user.id, JSON.stringify(data), now).run();
   return json({ ok: true, updatedAt: now, data });
