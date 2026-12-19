@@ -374,6 +374,7 @@ async function deleteAccount(request, env, user) {
     env.DB.prepare('DELETE FROM attention_dismissed WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM profile_lists WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM profile_lists_history WHERE user_id = ?1').bind(user.id),
+    env.DB.prepare('DELETE FROM profile_discover_history WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM profile_history WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM profile_discover WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM account_secrets WHERE user_id = ?1').bind(user.id),

@@ -53,6 +53,7 @@ async function tvHistory(request, env) {
     // Discover settings sync even when history is off (they're settings, not history).
     const dsc = p.discover;
     let discoverOk;
+    const prevDisc = dsc ? await env.DB.prepare('SELECT blob, updated_at FROM profile_discover WHERE profile_id = ?1').bind(id).first() : null;
     if (dsc && !DOC.test(dsc.blob || '')) discoverOk = false;
     else if (dsc && dsc.base !== undefined) {
       // Nov 27, 2026 (app 1.31.1): saved only if nobody changed it since this TV last had it (base = the time the
@@ -62,10 +63,12 @@ async function tvHistory(request, env) {
       const r = await env.DB.prepare(`INSERT INTO profile_discover (profile_id, user_id, blob, updated_at) VALUES (?1, ?2, ?3, ?4)
         ON CONFLICT(profile_id) DO UPDATE SET blob = ?3, updated_at = ?4 WHERE profile_discover.updated_at <= ?5`).bind(id, d.user_id, dsc.blob, Math.max(now, base + 1), base).run();
       discoverOk = (r.meta?.changes || 0) > 0;
+      if (discoverOk && prevDisc && prevDisc.blob !== dsc.blob) await keepDiscover(env, id, d.user_id, prevDisc, d.name);
     } else if (dsc) {
       const at = Math.min(now, Number(dsc.at) || now);
-      await env.DB.prepare(`INSERT INTO profile_discover (profile_id, user_id, blob, updated_at) VALUES (?1, ?2, ?3, ?4)
+      const r = await env.DB.prepare(`INSERT INTO profile_discover (profile_id, user_id, blob, updated_at) VALUES (?1, ?2, ?3, ?4)
         ON CONFLICT(profile_id) DO UPDATE SET blob = ?3, updated_at = ?4 WHERE ?4 >= profile_discover.updated_at`).bind(id, d.user_id, dsc.blob, at).run();
+      if ((r.meta?.changes || 0) > 0 && prevDisc && prevDisc.blob !== dsc.blob) await keepDiscover(env, id, d.user_id, prevDisc, d.name);
     }
     if (pOn) {
       const stmts = [];
@@ -205,6 +208,17 @@ export async function clearAllHistory(env, userId) {
   await env.DB.prepare('DELETE FROM profile_history WHERE user_id = ?1').bind(userId).run();
 }
 
+/** Dec 19, 2026: keeps the locked copy a change replaced (the newest 30 per profile). */
+async function keepDiscover(env, profileId, userId, prev, by) {
+  if (!prev?.blob) return;
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO profile_discover_history (profile_id, user_id, blob, updated_at, replaced_at, replaced_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`)
+      .bind(profileId, userId, prev.blob, prev.updated_at, Date.now(), by || null),
+    env.DB.prepare(`DELETE FROM profile_discover_history WHERE profile_id = ?1 AND rowid NOT IN
+      (SELECT rowid FROM profile_discover_history WHERE profile_id = ?1 ORDER BY replaced_at DESC LIMIT 30)`).bind(profileId),
+  ]);
+}
+
 export async function discoverSave(request, env, user) {
   const b = await body(request);
   const p = await ownProfile(env, user, b?.profileId);
@@ -213,9 +227,11 @@ export async function discoverSave(request, env, user) {
   const now = Date.now();
   // Nov 27, 2026: with base (the time this page read it), not over a change a TV made since.
   const base = b.base == null ? null : Number(b.base) || 0;
+  const prev = await env.DB.prepare('SELECT blob, updated_at FROM profile_discover WHERE profile_id = ?1').bind(p.id).first();
   const r = await env.DB.prepare(`INSERT INTO profile_discover (profile_id, user_id, blob, updated_at) VALUES (?1, ?2, ?3, ?4)
     ON CONFLICT(profile_id) DO UPDATE SET blob = ?3, updated_at = ?4 WHERE ?5 IS NULL OR profile_discover.updated_at <= ?5`).bind(p.id, user.id, b.blob, Math.max(now, (base || 0) + 1), base).run();
   if (!(r.meta?.changes > 0)) return json({ error: 'A TV changed this a moment ago. Showing the latest now: make your change again.', changed: true }, 409);
+  if (prev && prev.blob !== b.blob) await keepDiscover(env, p.id, user.id, prev, 'the website');
   return json({ ok: true, at: Math.max(now, (base || 0) + 1) });
 }
 

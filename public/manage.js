@@ -1790,12 +1790,40 @@
       ml.innerHTML = '';
       var mv = D.myList.filter(function (x) { return x.t === 'movie'; }).length;
       add(ml, el('h2', null, 'My List · ' + D.myList.length), el('p', 'soft', mv + (mv === 1 ? ' movie, ' : ' movies, ') + (D.myList.length - mv) + ' series, added from Discover, Movies or Series. They follow ' + q.name + ' to every TV. Stream addresses are never sent: each TV finds the title in its own playlists.'));
-      var ul = el('ul', 'mg-rows');
-      D.myList.forEach(function (x, i) {
-        add(ul, add(el('li'), add(el('span', 'mg-name'), el('span', 'mg-strong', x.name), el('span', 'mg-provider', (x.t === 'movie' ? 'Movie' : 'Series') + (x.year ? ' · ' + x.year : '') + (x.cat ? ' · ' + x.cat : ''))),
-          btn('Remove', 'btn btn-ghost btn-sm', function () { D.myList.splice(i, 1); save('Removed from My List on every TV.'); drawList(); })));
+      // Dec 19, 2026 (owner): series and movies in their own sections.
+      [['series', 'Series'], ['movie', 'Movies']].forEach(function (g) {
+        var rows = [];
+        D.myList.forEach(function (x, i) { if ((x.t === 'movie') === (g[0] === 'movie')) rows.push([x, i]); });
+        add(ml, el('h3', 'mg-sub', g[1] + ' · ' + rows.length));
+        if (!rows.length) { add(ml, el('p', 'soft', g[0] === 'movie' ? 'No movies in My List.' : 'No series in My List.')); return; }
+        rows.sort(function (a, b) { return String(a[0].name || '').localeCompare(String(b[0].name || '')); });
+        var ul = el('ul', 'mg-rows');
+        rows.forEach(function (r) {
+          var x = r[0];
+          add(ul, add(el('li'), add(el('span', 'mg-name'), el('span', 'mg-strong', x.name), el('span', 'mg-provider', (x.year ? x.year : '') + (x.cat ? (x.year ? ' · ' : '') + x.cat : ''))),
+            btn('Remove', 'btn btn-ghost btn-sm', function () { var i = D.myList.indexOf(x); if (i >= 0) D.myList.splice(i, 1); save('Removed from My List on every TV.'); drawList(); })));
+        });
+        ml.appendChild(ul);
       });
-      ml.appendChild(ul);
+      // Dec 19, 2026 (owner): add titles by name, one per line; each TV finds them in its own playlists.
+      var addBox = el('section', 'mg-add');
+      var kind = el('select'); [['series', 'Series'], ['movie', 'Movies']].forEach(function (o) { var op = el('option', null, o[1]); op.value = o[0]; kind.appendChild(op); });
+      var names = el('textarea'); names.rows = 5; names.placeholder = 'One title per line, for example:\nTed Lasso\nReacher'; names.style.width = '100%';
+      var go = btn('Add to My List', 'btn btn-primary btn-sm', function () {
+        var have = {}; D.myList.forEach(function (x) { have[(x.t === 'movie' ? 'm|' : 's|') + String(x.name || '').trim().toLowerCase()] = 1; });
+        var t = kind.value, n = 0, now = Date.now();
+        names.value.split(/\n/).map(function (l) { return l.replace(/^\s*[-*\[\]x ]*\s*/i, '').trim(); }).filter(Boolean).forEach(function (name) {
+          var k = (t === 'movie' ? 'm|' : 's|') + name.toLowerCase();
+          if (have[k]) return; have[k] = 1; n++;
+          D.myList.push({ t: t, name: name, added: now });
+        });
+        if (!n) { names.focus(); return; }
+        names.value = '';
+        save('Added ' + n + (n === 1 ? ' title' : ' titles') + '. Each TV finds ' + (n === 1 ? 'it' : 'them') + ' in its own playlists at its next check (titles it doesn\u2019t have stay in the list for later).');
+        drawList();
+      });
+      add(addBox, el('h3', 'mg-sub', 'Add titles'), el('p', 'soft', 'Type or paste names, one per line. Each TV looks them up by name in its own playlists.'), kind, names, go);
+      ml.appendChild(addBox);
     }
     drawList();
     // The account's TMDB key.
