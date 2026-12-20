@@ -380,6 +380,7 @@ async function deleteAccount(request, env, user) {
     env.DB.prepare('DELETE FROM account_secrets WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM device_history_keys WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM sound_timing WHERE user_id = ?1').bind(user.id),
+    env.DB.prepare('DELETE FROM guide_matches WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM playlist_order WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM device_playlists WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM account_playlists WHERE user_id = ?1').bind(user.id),
