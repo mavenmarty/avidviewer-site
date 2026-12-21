@@ -238,11 +238,11 @@ async function tvCatalog(request, env) {
   // Nov 29, 2026: a catalog like a shared map's uses that map.
   const mapId = await mapForNames(env, live.map((g) => g.n)).catch(() => null);
   // Dec 3, 2026: channel ids that changed keep their map fixes (see carryFixes).
-  const prev = await env.DB.prepare('SELECT data FROM playlist_catalogs WHERE playlist_id = ?1').bind(pl).first();
+  const prev = await env.DB.prepare('SELECT data, seen FROM playlist_catalogs WHERE playlist_id = ?1').bind(pl).first();
   if (prev?.data) await carryFixes(env, pl, prev.data, live).catch(() => {});
   await env.DB.prepare(`INSERT INTO playlist_catalogs (playlist_id, user_id, data, updated_at, map_id) VALUES (?1, ?2, ?3, ?4, ?5)
     ON CONFLICT(playlist_id) DO UPDATE SET data = ?3, updated_at = ?4, map_id = ?5`).bind(pl, d.user_id, data, Date.now(), mapId).run();
-  if (prev?.data) await hideNewCategories(env, d.user_id, pl, prev.data, JSON.parse(data)).catch(() => {});
+  if (prev?.data) await hideNewCategories(env, d.user_id, pl, prev.data, JSON.parse(data), prev.seen).catch(() => {});
   return json({ ok: true });
 }
 
@@ -259,18 +259,26 @@ function catalogNames(c) {
  * Dec 16, 2026 (owner): categories new in playlist [pl] since its last catalog are hidden for the profiles with "New
  * categories start hidden" that see it. The account's change is newer than anything the TVs had, so they take it.
  */
-export async function hideNewCategories(env, userId, pl, prevData, next) {
+export async function hideNewCategories(env, userId, pl, prevData, next, seenData) {
   let prev; try { prev = typeof prevData === 'string' ? JSON.parse(prevData) : prevData; } catch { return 0; }
+  let seen; try { seen = seenData ? JSON.parse(seenData) : null; } catch { seen = null; }
   const was = catalogNames(prev), now = catalogNames(next);
   const added = {};
+  const everSeen = {};
   let any = false;
   for (const k of ['live', 'movie', 'series']) {
-    const old = new Set(was[k]);
+    // Dec 21, 2026: "new" means never listed before, not just missing from the last catalog (a category that drops
+    // out of one load and comes back was hidden as new).
+    const old = new Set([...(seen?.[k] || []), ...was[k]]);
     // A kind the old catalog didn't have at all (movies switched on later) isn't "new categories".
-    added[k] = was[k].length ? now[k].filter((n) => !old.has(n)) : [];
+    added[k] = old.size ? now[k].filter((n) => !old.has(n)) : [];
+    everSeen[k] = [...new Set([...old, ...now[k]])].slice(-5000);
     if (added[k].length) any = true;
   }
+  await env.DB.prepare('UPDATE playlist_catalogs SET seen = ?1 WHERE playlist_id = ?2').bind(JSON.stringify(everSeen), pl).run().catch(() => {});
   if (!any) return 0;
+  // Live categories' channel ids, so a category holding channels the profile saved isn't hidden.
+  const liveIds = new Map((next?.live || []).map((g) => [g?.n, (g?.ch || []).map((c) => String(c?.[0]))]));
   const profs = (await env.DB.prepare(`SELECT p.id FROM profiles p JOIN profile_playlists pp ON pp.profile_id = p.id
       WHERE p.user_id = ?1 AND p.hide_new = 1 AND p.kids = 0 AND pp.playlist_id = ?2`).bind(userId, pl).all()).results;
   const at = Date.now();
@@ -279,10 +287,23 @@ export async function hideNewCategories(env, userId, pl, prevData, next) {
     const row = await env.DB.prepare('SELECT data FROM profile_visibility WHERE profile_id = ?1 AND playlist_id = ?2').bind(id, pl).first();
     let cur; try { cur = row ? JSON.parse(row.data) : null; } catch { cur = null; }
     const vis = cleanVis(cur);
+    // Dec 21, 2026: channels this profile saved in My List or a list (in this playlist).
+    const lists = await env.DB.prepare('SELECT data FROM profile_lists WHERE profile_id = ?1').bind(id).first();
+    const saved = new Set();
+    try {
+      const l = lists ? JSON.parse(lists.data) : {};
+      for (const k of [...(l.favorites || []), ...(l.lists || []).flatMap((x) => x?.keys || [])]) {
+        if (typeof k === 'string' && k.startsWith(pl + ':')) saved.add(k.slice(pl.length + 1));
+      }
+    } catch { /* no lists */ }
     let changed = false;
     for (const k of ['live', 'movie', 'series']) {
       const have = new Set(vis.hidden[k]);
-      for (const n of added[k]) if (!have.has(n)) { vis.hidden[k].push(n); changed = true; }
+      for (const n of added[k]) {
+        if (have.has(n)) continue;
+        if (k === 'live' && (liveIds.get(n) || []).some((c) => saved.has(c))) continue;
+        vis.hidden[k].push(n); changed = true;
+      }
     }
     if (!changed) continue;
     stmts.push(env.DB.prepare(`INSERT INTO profile_visibility (profile_id, playlist_id, user_id, data, updated_at) VALUES (?1, ?2, ?3, ?4, ?5)
