@@ -2307,6 +2307,16 @@
     if (parts[0].indexOf('@') >= 0) return 'Leave the user name and password out of the address, and type them below.';
     return null;
   }
+  /** Dec 24, 2026 (owner typed it): "volume1" is a Synology NAS's own path to a folder, not part of the share's address. */
+  function shareVolume(address) {
+    var parts = address.trim().replace(/\\/g, '/').replace(/^smb:/i, '').split('/').map(function (x) { return x.trim(); }).filter(Boolean);
+    var at = /^volume\d+$/i.test(parts[0] || '') ? 0 : /^volume\d+$/i.test(parts[1] || '') ? 1 : -1;
+    if (at < 0) return null;
+    var rest = parts.slice(at + 1), host = at ? parts[0] : '192.168.1.20';
+    return { sure: at === 0, text: 'Leave out “' + parts[at] + '”: that’s the NAS’s own path (Synology shows it), not part of the address. ' +
+      (at ? 'Use ' : 'Start with the NAS’s IP address, like ') + '\\\\' + [host].concat(rest.length ? rest : ['Media']).join('\\') +
+      (at && !rest.length ? ', with your shared folder’s name instead of Media.' : '.') };
+  }
   function shareErr(e) { return VAULT_TEXT[e && e.code] || (e && e.message) || 'Something went wrong. Try again.'; }
   async function openShare() {
     var r = await fetch('/api/account/share/vault', { credentials: 'same-origin' }).then(function (x) { return x.json(); });
@@ -2389,7 +2399,7 @@
     var user = field('User name (empty for a guest share)', 'text', had ? had.user : '', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '200' });
     var keep = Boolean(had && had.password);
     var pass = field(keep ? 'Password (leave empty to keep the saved one)' : 'Password', 'password', '', { autocomplete: 'new-password', maxlength: '200' });
-    add(f, address, el('p', 'fineprint', 'The server’s IP address works best. Add a folder if you like: \\\\192.168.1.20\\Media\\TV. Each TV makes its own folder in it and only removes its own files.'),
+    add(f, address, el('p', 'fineprint', 'The server’s IP address works best. Add a folder if you like: \\\\192.168.1.20\\Media\\TV. On a Synology NAS, leave out “volume1”. Each TV makes its own folder in it and only removes its own files.'),
       user, pass, el('p', 'fineprint', 'Tip: make a user on your NAS just for this, with access to this one share. Each TV that gets the share keeps the login on it.'));
     f.appendChild(el('h4', null, 'TVs that get it'));
     var on = {};
@@ -2400,13 +2410,17 @@
     });
     if (!S.devices.length) f.appendChild(el('p', 'soft', 'No TVs linked yet. You can send it to one after you link it.'));
     else f.appendChild(el('p', 'fineprint', 'Leave out a TV in another home: it can’t reach your network. A share typed on a TV before is replaced by this one.'));
+    var okVolume = '';
     var msg = el('p', 'form-msg'); msg.setAttribute('role', 'alert');
     var sv = btn('Save and send', 'btn btn-primary'); sv.type = 'submit';
     add(f, add(el('div', 'row-btns'), sv, btn('Cancel', 'btn btn-ghost', function () { go('#'); })), msg);
     b.appendChild(f);
     f.addEventListener('submit', async function (e) {
       e.preventDefault();
-      var bad = shareProblem(address.input.value);
+      var vol = shareVolume(address.input.value), typed = address.input.value.trim();
+      // A share really can be called volume1: saving the same address again takes it.
+      var bad = vol && (vol.sure || okVolume !== typed) ? vol.text + (vol.sure ? '' : ' If your share really is called that, press Save and send again.') : shareProblem(address.input.value);
+      okVolume = typed;
       msg.classList.toggle('err', Boolean(bad)); msg.textContent = bad || '';
       if (bad) return address.input.focus();
       var it = { kind: 'share', address: address.input.value.trim(), user: user.input.value.trim(), password: pass.input.value };
