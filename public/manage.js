@@ -925,7 +925,7 @@
       if (h === 'history') return historyUnlockPage();
       return profilesPage();
     }
-    if (PAGE === 'devices') { if (h === 'share' && S.share) return shareEditor(); return devicesPage(); }
+    if (PAGE === 'devices') { if (h === 'share' && shareShown()) return shareEditor(); return devicesPage(); }
     if (PAGE === 'start') return startPage();
   }
   // Unsaved choices (What X can see is the one editor with a Save button): ask before leaving them.
@@ -2333,8 +2333,10 @@
     if (x.status === 'failed') return 'Doesn’t work: ' + x.problem + ' · checked ' + when(x.updatedAt);
     return '';
   }
+  /** Shown once a TV's app can use it (or there's one already), so nobody sets up what no TV of theirs can take yet. */
+  function shareShown() { var N = S.share; return Boolean(N && (N.set || N.devices.some(function (x) { return x.takes || x.action === 'remove'; }))); }
   function shareCard() {
-    var N = S.share; if (!N) return null;
+    var N = S.share; if (!shareShown()) return null;
     var c = el('section', 'mg-card'); c.id = 'share-card';
     add(c, el('h3', null, 'Network share for pause and rewind'));
     if (!N.set) {
