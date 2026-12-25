@@ -925,7 +925,7 @@
       if (h === 'history') return historyUnlockPage();
       return profilesPage();
     }
-    if (PAGE === 'devices') return devicesPage();
+    if (PAGE === 'devices') { if (h === 'share' && S.share) return shareEditor(); return devicesPage(); }
     if (PAGE === 'start') return startPage();
   }
   // Unsaved choices (What X can see is the one editor with a Save button): ask before leaving them.
@@ -2298,6 +2298,133 @@
   }
 
   // ------------------------------------------------------------ Devices
+  // ------------------------------------------------------------ Network share (Dec 24, 2026)
+  /** What's wrong with a typed address, or null. Takes what the app takes: \\\\server\\share\\folder, //server/share, smb://server/share. */
+  function shareProblem(address) {
+    var parts = address.trim().replace(/\\/g, '/').replace(/^smb:/i, '').split('/').map(function (x) { return x.trim(); }).filter(Boolean);
+    if (/^[a-z]+:\/\//i.test(address.trim()) && !/^smb:/i.test(address.trim())) return 'The address starts with \\\\ or smb://, like \\\\192.168.1.20\\Media.';
+    if (parts.length < 2) return 'The address needs a server and a share, like \\\\192.168.1.20\\Media.';
+    if (parts[0].indexOf('@') >= 0) return 'Leave the user name and password out of the address, and type them below.';
+    return null;
+  }
+  function shareErr(e) { return VAULT_TEXT[e && e.code] || (e && e.message) || 'Something went wrong. Try again.'; }
+  async function openShare() {
+    var r = await fetch('/api/account/share/vault', { credentials: 'same-origin' }).then(function (x) { return x.json(); });
+    if (!r.vault) throw new Error('Your account has no network share any more. Reload the page.');
+    return openLogin(r.vault);
+  }
+  function shareText(d, x) {
+    var gone = x.action === 'remove';
+    if (x.status === 'off') return 'Left out';
+    if (x.status === 'needs') return d.pubkey ? 'Not sent yet' : 'Update Avid Viewer on this TV and open it once, then send the share';
+    if (x.status === 'waiting' && !x.takes) return 'Waiting: Avid Viewer on this TV needs an update that can use it';
+    if (x.status === 'waiting') return gone ? 'Removing: goes the next time Avid Viewer is open there' : x.action === 'test' ? 'Testing…' : 'Sending: arrives within a minute while Avid Viewer is open';
+    if (x.status === 'works') return 'Works' + (x.freeGb != null ? ' · ' + x.freeGb + ' GB free' : '') + ' · checked ' + when(x.updatedAt);
+    if (x.status === 'failed') return 'Doesn’t work: ' + x.problem + ' · checked ' + when(x.updatedAt);
+    return '';
+  }
+  function shareCard() {
+    var N = S.share; if (!N) return null;
+    var c = el('section', 'mg-card'); c.id = 'share-card';
+    add(c, el('h3', null, 'Network share for pause and rewind'));
+    if (!N.set) {
+      add(c, el('p', 'soft', 'Enter a shared folder on your NAS or PC once, and every TV can keep its pause and rewind copy there. It’s locked with your passkey: the website can’t read the address or the password.'),
+        add(el('div', 'row-btns'), btn('Set up a network share', 'btn btn-primary', function () { go('#share'); })));
+      var left = N.devices.filter(function (x) { return x.action === 'remove'; });
+      if (left.length) add(c, el('p', 'fineprint', 'The last one is still being removed from ' + names(left.map(function (x) { return (dev(x.deviceId) || {}).name; })) + '. That happens the next time Avid Viewer is open there.'));
+      return c;
+    }
+    add(c, el('p', 'soft', 'Entered once for all your TVs · saved ' + when(N.updatedAt) + '. Pause and rewind itself is turned on at each TV, in Settings › Playback.'));
+    var ul = el('ul', 'rows');
+    N.devices.forEach(function (x) {
+      var d = dev(x.deviceId); if (!d) return;
+      var li = el('li'), t = add(el('div'), el('div', null, d.name), el('div', x.status === 'failed' ? 'mg-warn' : 'soft', shareText(d, x)));
+      t.style.flex = '1'; // the buttons line up on the right
+      var acts = el('div', 'row-btns');
+      async function send() {
+        try {
+          var r = await post('/api/account/share/device', { deviceId: d.id, on: true, payload: await seal(d.pubkey, await openShare()) });
+          say(r._ok ? 'Sent to ' + d.name + '.' : r.error, !r._ok);
+        } catch (e) { say(shareErr(e), true); }
+        load();
+      }
+      if (x.status === 'off' || x.action === 'remove') { if (d.pubkey) acts.appendChild(btn('Use on this TV', 'linkish', send)); }
+      else {
+        if (x.status === 'needs' && d.pubkey) acts.appendChild(btn('Send', 'btn btn-primary btn-sm', send));
+        if (x.status === 'works' || x.status === 'failed') acts.appendChild(btn('Test again', 'linkish', async function () { var r = await post('/api/account/share/test', { deviceId: d.id }); say(r._ok ? '' : r.error, !r._ok); load(); }));
+        if (x.status === 'failed' && d.pubkey) acts.appendChild(btn('Send again', 'linkish', send));
+        acts.appendChild(btn('Leave out', 'linkish', async function () { var r = await post('/api/account/share/device', { deviceId: d.id, on: false }); say(r._ok ? '' : r.error, !r._ok); load(); }));
+      }
+      ul.appendChild(add(li, t, acts));
+    });
+    add(c, ul, add(el('div', 'row-btns'), btn('Change', 'btn btn-ghost', function () { go('#share'); }),
+      btn('Remove', 'btn btn-danger', async function () {
+        if (!confirm('Remove the network share from your account and every TV? Pause and rewind stops using it. A TV that’s off forgets it the next time Avid Viewer is open there.')) return;
+        var r = await post('/api/account/share/remove', {}); say(r._ok ? 'Removed.' : r.error, !r._ok); load();
+      })));
+    return c;
+  }
+  async function shareEditor() {
+    editing = true;
+    var had = null, hash = location.hash;
+    if (S.share.set) {
+      var w = body('Network share', 'Unlock with your passkey to see and change it.');
+      w.insertBefore(back('Devices', '#'), w.firstChild);
+      if (!V) {
+        var ok = await new Promise(function (res) {
+          w.appendChild(add(el('div', 'row-btns'), btn('Unlock with passkey', 'btn btn-primary', async function () {
+            try { await unlock(); res(true); } catch (e) { say(shareErr(e), true); }
+          })));
+        });
+        if (!ok) return;
+      }
+      try { had = await openShare(); } catch (e) { say(shareErr(e), true); return; }
+      if (location.hash !== hash || !w.isConnected) return; // left the page meanwhile
+    }
+    say('');
+    var b = body('Network share', 'A shared folder on your NAS or PC. Entered here once, for every TV.');
+    b.insertBefore(back('Devices', '#'), b.firstChild);
+    var f = el('form', 'mg-card'); f.noValidate = true;
+    var address = field('Address', 'text', had ? had.address : '', { placeholder: '\\\\192.168.1.20\\Media', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '300' });
+    var user = field('User name (empty for a guest share)', 'text', had ? had.user : '', { autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', maxlength: '200' });
+    var keep = Boolean(had && had.password);
+    var pass = field(keep ? 'Password (leave empty to keep the saved one)' : 'Password', 'password', '', { autocomplete: 'new-password', maxlength: '200' });
+    add(f, address, el('p', 'fineprint', 'The server’s IP address works best. Add a folder if you like: \\\\192.168.1.20\\Media\\TV. Each TV makes its own folder in it and only removes its own files.'),
+      user, pass, el('p', 'fineprint', 'Tip: make a user on your NAS just for this, with access to this one share. Each TV that gets the share keeps the login on it.'));
+    f.appendChild(el('h4', null, 'TVs that get it'));
+    var on = {};
+    S.devices.forEach(function (d) {
+      var x = S.share.devices.find(function (y) { return y.deviceId === d.id; }) || {};
+      on[d.id] = !(S.share.set && (x.action === 'off' || x.action === 'remove'));
+      f.appendChild(check(d.name + (d.pubkey ? '' : ' (update Avid Viewer on it first)'), on[d.id], function (v) { on[d.id] = v; }));
+    });
+    if (!S.devices.length) f.appendChild(el('p', 'soft', 'No TVs linked yet. You can send it to one after you link it.'));
+    else f.appendChild(el('p', 'fineprint', 'Leave out a TV in another home: it can’t reach your network. A share typed on a TV before is replaced by this one.'));
+    var msg = el('p', 'form-msg'); msg.setAttribute('role', 'alert');
+    var sv = btn('Save and send', 'btn btn-primary'); sv.type = 'submit';
+    add(f, add(el('div', 'row-btns'), sv, btn('Cancel', 'btn btn-ghost', function () { go('#'); })), msg);
+    b.appendChild(f);
+    f.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var bad = shareProblem(address.input.value);
+      msg.classList.toggle('err', Boolean(bad)); msg.textContent = bad || '';
+      if (bad) return address.input.focus();
+      var it = { kind: 'share', address: address.input.value.trim(), user: user.input.value.trim(), password: pass.input.value };
+      if (!it.password && keep && it.user === had.user) it.password = had.password;
+      else if (!it.password && keep && it.user) { msg.classList.add('err'); msg.textContent = 'Type the password for ' + it.user + '.'; return pass.input.focus(); }
+      sv.disabled = true;
+      try {
+        var vault = await lockLogin(it), seals = [];
+        for (var i = 0; i < S.devices.length; i++) { var d = S.devices[i]; if (on[d.id] && d.pubkey) seals.push({ deviceId: d.id, payload: await seal(d.pubkey, it) }); }
+        var r = await post('/api/account/share/save', { vault: vault, seals: seals, off: Object.keys(on).filter(function (k) { return !on[k]; }) });
+        if (!r._ok) throw new Error(r.error);
+        editing = false; go('#'); await load();
+        say('Saved. Each TV tests it and reports back here within a minute while Avid Viewer is open.');
+      } catch (err) { sv.disabled = false; msg.classList.add('err'); msg.textContent = shareErr(err); }
+    });
+    address.input.focus();
+  }
+
   function devicesPage() {
     var b = body('Devices', 'Choose which profiles appear on each device. Its Who\'s watching? screen shows exactly these.');
     // Nov 20, 2026: at most 4 devices per account.
@@ -2355,6 +2482,7 @@
       c.appendChild(betaBlock(d));
       b.appendChild(c);
     });
+    if (S.devices.length || (S.share && S.share.set)) add(b, shareCard());
     b.appendChild(el('p', 'fineprint', 'A device with one profile (or none) shows no profiles at all. Taking a profile off a device removes that profile\'s playlists from it, unless another profile on the device has them.'));
   }
 

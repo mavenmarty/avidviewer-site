@@ -26,6 +26,7 @@ import { deviceBeta } from './beta.js';
 import { grantTrial, licenseFor } from './licenses.js';
 import { accountTroubleshooting, accountRequest } from './reseller.js';
 import { accountReports, accountReport, accountReportNote } from './reports.js';
+import { shareVault, shareSave, shareDevice, shareTest, shareRemove } from './share.js';
 import { manage, catalogFor, profileSave, profileRemove, profilePin, profileHideNew, profileVisibility, deviceSetProfiles, deviceStop, vaultKey, accountKeySave, deviceLogins, playlistsImport, playlistsAdopt, playlistsJoin } from './profiles.js';
 import {
   generateRegistrationOptions, verifyRegistrationResponse,
@@ -369,6 +370,8 @@ async function deleteAccount(request, env, user) {
     env.DB.prepare('DELETE FROM profile_visibility WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM playlist_catalogs WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM profiles WHERE user_id = ?1').bind(user.id),
+    env.DB.prepare('DELETE FROM network_share WHERE user_id = ?1').bind(user.id),
+    env.DB.prepare('DELETE FROM network_share_devices WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM vault_keys WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM account_keys WHERE user_id = ?1').bind(user.id),
     env.DB.prepare('DELETE FROM attention_dismissed WHERE user_id = ?1').bind(user.id),
@@ -415,7 +418,7 @@ export async function handleAccountApi(request, env, realUrl) {
     // (wrangler dev rewrites the Origin header to the real site's address, so that one is accepted locally too.)
     const origin = request.headers.get('origin');
     if (origin !== url.origin && origin !== realUrl.origin) return json({ error: 'Not allowed.' }, 403);
-  } else if (!(request.method === 'GET' && (p === '/api/me' || p === '/api/account/manage' || p === '/api/account/catalog' || p === '/api/account/playlists/vault' || p === '/api/account/device-logins' || p === '/api/account/attention' || p === '/api/account/lists' || p === '/api/account/order' || p === '/api/account/history' || p === '/api/account/history/devices' || p === '/api/account/profiles/visibility' || p === '/api/account/reports' || p === '/api/account/reports/item' || p.startsWith('/api/admin/')))) {
+  } else if (!(request.method === 'GET' && (p === '/api/me' || p === '/api/account/manage' || p === '/api/account/catalog' || p === '/api/account/playlists/vault' || p === '/api/account/device-logins' || p === '/api/account/share/vault' || p === '/api/account/attention' || p === '/api/account/lists' || p === '/api/account/order' || p === '/api/account/history' || p === '/api/account/history/devices' || p === '/api/account/profiles/visibility' || p === '/api/account/reports' || p === '/api/account/reports/item' || p.startsWith('/api/admin/')))) {
     return json({ error: 'Use POST.' }, 405);
   }
 
@@ -453,6 +456,11 @@ export async function handleAccountApi(request, env, realUrl) {
     case '/api/account/profiles/visibility': return profileVisibility(request, env, user);
     case '/api/account/devices/profiles': return deviceSetProfiles(request, env, user);
     case '/api/account/devices/stop': return deviceStop(request, env, user);
+    case '/api/account/share/vault': return request.method === 'GET' ? shareVault(env, user) : json({ error: 'Use GET.' }, 405);
+    case '/api/account/share/save': return shareSave(request, env, user);
+    case '/api/account/share/device': return shareDevice(request, env, user);
+    case '/api/account/share/test': return shareTest(request, env, user);
+    case '/api/account/share/remove': return shareRemove(env, user);
     case '/api/account/vault/key': return vaultKey(request, env, user);
     case '/api/account/vault/account-key': return accountKeySave(request, env, user);
     case '/api/account/device-logins': return request.method === 'GET' ? deviceLogins(env, user) : json({ error: 'Use GET.' }, 405);

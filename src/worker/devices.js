@@ -18,6 +18,7 @@ import { announcementsFor, tvAnnouncementSeen } from './announcements.js';
 import { tvPostal, tvPostalSave } from './setup.js';
 import { handlePlaylistTvApi, liveOrderFor } from './playlists.js';
 import { handleProfileTvApi } from './profiles.js';
+import { handleShareTvApi } from './share.js';
 import { handleListsTvApi } from './lists.js';
 import { handleHistoryTvApi } from './history.js';
 import { json, randomToken, sha256hex, ipOf, body } from './auth.js';
@@ -222,7 +223,7 @@ export async function handleTvApi(request, env, realUrl) {
   const url = env.SITE_ORIGIN ? new URL(realUrl.pathname + realUrl.search, env.SITE_ORIGIN) : realUrl; // local dev, as in auth.js
   const p = url.pathname;
   if (!p.startsWith('/api/tv/')) return null;
-  const pl = (await handlePlaylistTvApi(request, env, p, url)) || (await handleProfileTvApi(request, env, p)) || (await handleListsTvApi(request, env, p)) || (await handleHistoryTvApi(request, env, p));
+  const pl = (await handlePlaylistTvApi(request, env, p, url)) || (await handleProfileTvApi(request, env, p)) || (await handleShareTvApi(request, env, p)) || (await handleListsTvApi(request, env, p)) || (await handleHistoryTvApi(request, env, p));
   if (pl) return pl;
   if (p.startsWith('/api/tv/maps/')) {
     const d = await deviceFor(request, env);
@@ -321,6 +322,7 @@ export async function deviceRemove(request, env, user) {
   await env.DB.prepare('UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND user_id = ?3 AND revoked_at IS NULL')
     .bind(Date.now(), String(b?.id || ''), user.id).run();
   await env.DB.prepare('DELETE FROM device_profiles WHERE device_id = ?1 AND user_id = ?2').bind(String(b?.id || ''), user.id).run();
+  await env.DB.prepare('DELETE FROM network_share_devices WHERE device_id = ?1 AND user_id = ?2').bind(String(b?.id || ''), user.id).run();
   await env.DB.prepare('DELETE FROM device_history_keys WHERE device_id = ?1 AND user_id = ?2').bind(String(b?.id || ''), user.id).run();
   await env.DB.prepare('DELETE FROM device_playlists WHERE device_id = ?1 AND user_id = ?2').bind(String(b?.id || ''), user.id).run();
   await env.DB.prepare('DELETE FROM reseller_line_devices WHERE device_id = ?1 AND user_id = ?2').bind(String(b?.id || ''), user.id).run();

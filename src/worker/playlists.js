@@ -16,6 +16,7 @@
 
 import { json, body, randomToken } from './auth.js';
 import { deviceFor } from './devices.js';
+import { shareForTv } from './share.js';
 import { mergeDevice, deviceProfiles, reconcile, reportedProfilesFor, pendingLogins } from './profiles.js';
 
 const clip = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
@@ -70,6 +71,8 @@ async function tvInbox(request, env, url) {
     if (ak) out.accountKey = ak.pubkey;
     if (url?.searchParams.get('ph') !== hash) out.profiles = list;
   }
+  // The network share (Dec 24, 2026), for apps that can take one.
+  if (url?.searchParams.get('share') === '1') { const share = await shareForTv(env, d); if (share) out.share = share; }
   return json(out);
 }
 
@@ -102,11 +105,11 @@ export async function handlePlaylistTvApi(request, env, p, url) {
 
 // ---------------------------------------------------------------- account side
 
-function sealedOk(p) {
+export function sealedOk(p) {
   return p && typeof p === 'object' && p.v === 1 && typeof p.epk === 'string' && typeof p.iv === 'string' && typeof p.ct === 'string'
     && JSON.stringify(p).length <= PAYLOAD_MAX;
 }
-const vaultOk = (v) => typeof v === 'string' && v.length <= PAYLOAD_MAX && /^[A-Za-z0-9+/=]{40,}$/.test(v);
+export const vaultOk = (v) => typeof v === 'string' && v.length <= PAYLOAD_MAX && /^[A-Za-z0-9+/=]{40,}$/.test(v);
 
 /** Puts sealed logins on this playlist's devices; [changed] = a new login, so every device on it needs the new one. */
 async function applySeals(env, userId, playlistId, seals, changed) {

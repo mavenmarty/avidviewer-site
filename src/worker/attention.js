@@ -10,6 +10,7 @@
 
 import { json, body } from './auth.js';
 import { setupAttention, SETUP_KEY } from './setup.js';
+import { shareSummary } from './share.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -145,6 +146,21 @@ export async function attention(env, user) {
       add(`historykey:${waiting.join(',')}`, 'info', 'profiles', `${list(waiting)} can’t share where you stopped yet`,
         'Unlock once with your passkey so these TVs get the key that keeps what you watch private. Until then each TV keeps its own place.',
         [{ label: 'Unlock with passkey', href: '/profiles/#history' }]);
+    }
+  }
+  // The network share (Dec 24, 2026): a TV that can't use it, or still needs its locked copy.
+  {
+    const s = await shareSummary(env, uid);
+    if (s.set) {
+      for (const x of s.devices.filter((y) => y.status === 'failed' && dev.has(y.deviceId))) {
+        add(`share:${x.deviceId}:${x.updatedAt}`, 'warn', 'devices', `${dev.get(x.deviceId).name} can’t use the network share`,
+          `The device said: ${x.problem}. If it’s in another home, leave it out on the Devices page.`, [{ label: 'Open network share', href: '/devices/#share' }]);
+      }
+      const need = s.devices.filter((y) => y.status === 'needs' && dev.get(y.deviceId)).map((y) => dev.get(y.deviceId).name);
+      if (need.length) {
+        add(`sharekey:${need.join(',')}`, 'info', 'devices', `${list(need)} ${need.length === 1 ? 'doesn’t' : 'don’t'} have your network share yet`,
+          'Send it with your passkey, or leave the TV out, on the Devices page.', [{ label: 'Open network share', href: '/devices/#share' }]);
+      }
     }
   }
   // Nov 26, 2026: unfinished first-time setup (only for accounts that started it on /start/).

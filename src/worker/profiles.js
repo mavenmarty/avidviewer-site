@@ -21,6 +21,7 @@
 //   POST /api/account/vault/key               {credentialId, wrapped}
 // What's being watched is never sent: Watching now has only the playlist, profile, device and start time.
 
+import { shareSummary } from './share.js';
 import { addressRewrite } from './reseller.js';
 import { setupStatus } from './setup.js';
 import { json, body, randomToken, sha256hex } from './auth.js';
@@ -515,6 +516,7 @@ export async function manage(env, user) {
       remoteId: x.remote_id || null, hasLogin: Boolean(x.has_login), updatedAt: x.updated_at,
     })),
     pending: await pendingLogins(env, uid),
+    share: await shareSummary(env, uid),
     history: await historySummary(env, uid),
     watchHistory: Boolean((await env.DB.prepare('SELECT watch_history FROM users WHERE id = ?1').bind(uid).first())?.watch_history),
     // Nov 26, 2026: first-time setup (/start/), and each device's last channel load (to say when the TV has the channels).
