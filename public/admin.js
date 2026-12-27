@@ -23,7 +23,7 @@
   var ACTIONS = {
     'map.suggest': 'Applied or undid suggested fixes in a shared map',
     'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
-    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', link_device: 'Linked a device by its code', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line', playlist_rename: 'Renamed a playlist', playlist_remove: 'Removed a playlist' };
+    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', link_device: 'Linked a device by its code', device_profiles: 'Chose a device’s profiles', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line', playlist_rename: 'Renamed a playlist', playlist_remove: 'Removed a playlist' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
   var LENGTHS = [['7d', '7 days'], ['1m', '1 month'], ['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['perpetual', 'Perpetual']];
@@ -354,9 +354,22 @@
         ask('Change the device limit?', u.email + ' can then have ' + (v || u.usualDeviceLimit) + ' linked devices' + (v ? '' : ' (the usual)') + '. Devices already linked stay linked either way.', false, false, function (reason) { return post('/api/admin/device-limit', { userId: u.id, limit: v === '' ? null : Number(v), reason: reason }); }, id);
       });
       lim.appendChild(limBtn); box.appendChild(lim);
+      // Dec 27, 2026 (owner): the account's profiles as checkboxes, for a linked device and for one being linked.
+      var profs = d.profiles || [];
+      function profileChecks(on, label) {
+        var w = el('div', 'adm-profs'); w.setAttribute('role', 'group'); w.setAttribute('aria-label', label);
+        profs.forEach(function (p) {
+          var l = el('label'), c = el('input'); c.type = 'checkbox'; c.defaultChecked = on.indexOf(p.id) >= 0; c.dataset.id = p.id;
+          l.appendChild(c); l.appendChild(document.createTextNode(' ' + p.name + (p.kids ? ' (Kids)' : ''))); w.appendChild(l);
+        });
+        w.ids = function () { return Array.prototype.filter.call(w.querySelectorAll('input'), function (c) { return c.checked; }).map(function (c) { return c.dataset.id; }); };
+        return w;
+      }
+      function profileList(ids) { return profs.filter(function (p) { return ids.indexOf(p.id) >= 0; }).map(function (p) { return p.name; }).join(', '); }
+      var LOGINS = ' Playlists that are new to it may wait until they sign in on the website with their passkey.';
       // Dec 27, 2026 (owner): link a device from the code a person sends to support.
       if (u.status === 'active') {
-        var kf = el('form', 'adm-license adm-link'), kc = el('input'), kn = el('input'), kb = el('button', 'btn btn-ghost', 'Find device'), km = el('p', 'form-msg');
+        var kf = el('form', 'adm-license adm-link'), kc = el('input'), kn = el('input'), kb = el('button', 'btn btn-ghost', 'Find device'), km = el('p', 'form-msg'), kp = profileChecks([], 'Profiles for the new device');
         kb.type = 'submit'; km.setAttribute('role', 'status');
         kc.placeholder = 'Code on their device'; kc.maxLength = 12; kc.autocomplete = 'off'; kc.spellcheck = false; kc.setAttribute('aria-label', 'Code shown on the device');
         kn.placeholder = 'Device name (optional)'; kn.maxLength = 60; kn.autocomplete = 'off'; kn.setAttribute('aria-label', 'Name for the device (optional)');
@@ -368,13 +381,17 @@
           post('/api/admin/link-device/lookup', { code: code }).catch(function () { return { _ok: false }; }).then(function (r) {
             kb.disabled = false; km.textContent = '';
             if (!r._ok) { km.className = 'form-msg err'; km.textContent = r.error || "That didn't work."; return; }
+            var chosen = kp.ids();
             var what = [r.name, r.model !== r.name ? r.model : '', r.appVersion ? 'Avid Viewer ' + r.appVersion : ''].filter(Boolean).join(' · ') || 'A device';
-            ask('Link this device to ' + u.email + '?', what + '. ' + (r.showing ? 'It links itself within a few seconds.' : 'It isn’t showing this code right now, so it may not link. Ask for the code it shows now.') + ' Playlists already in the account may wait until they sign in on the website with their passkey. Make sure the person who sent the code owns this account.', false, false,
-              function (reason) { return post('/api/admin/link-device', { userId: u.id, code: code, name: kn.value, reason: reason }).then(function (x) { if (x._ok) setTimeout(function () { var typing = Array.prototype.some.call($('adm-user').querySelectorAll('input, textarea'), function (i) { return i.value; }); if ($('adm-user-dlg').open && shownUser === u.id && !$('adm-dialog').open && !typing) loadUser(u.id); }, 8000); return x; }); }, id);
+            ask('Link this device to ' + u.email + '?', what + '. ' + (r.showing ? 'It links itself within a few seconds.' : 'It isn’t showing this code right now, so it may not link. Ask for the code it shows now.') + (!profs.length ? '' : chosen.length ? ' Profiles: ' + profileList(chosen) + '.' : ' No profiles chosen: it gets no playlists from the account until it has one.') + LOGINS + ' Make sure the person who sent the code owns this account.', false, false,
+              function (reason) { return post('/api/admin/link-device', { userId: u.id, code: code, name: kn.value, profiles: chosen, reason: reason }).then(function (x) { if (x._ok) setTimeout(function () { var typing = Array.prototype.some.call($('adm-user').querySelectorAll('input, textarea'), function (i) { return i.type === 'checkbox' ? i.checked !== i.defaultChecked : i.value; }); if ($('adm-user-dlg').open && shownUser === u.id && !$('adm-dialog').open && !typing) loadUser(u.id); }, 8000); return x; }); }, id);
           });
         });
-        [kc, kn, kb].forEach(function (x) { kf.appendChild(x); });
+        [kc, kn].forEach(function (x) { kf.appendChild(x); });
+        if (profs.length) { kp.insertBefore(el('span', 'soft', 'Profiles:'), kp.firstChild); kf.appendChild(kp); }
+        kf.appendChild(kb);
         box.appendChild(el('p', 'soft', 'Link a device: enter the 8-character code it shows (welcome screen, or Settings › Account). It must stay on with that code showing.'));
+        if (!profs.length) box.appendChild(el('p', 'soft', 'This account has no profiles yet, so there are none to choose for its devices. They add one on the website’s Profiles page.'));
         box.appendChild(kf); box.appendChild(km);
       }
       var tvs = el('ul', 'rows');
@@ -383,6 +400,20 @@
         var li = el('li'); li.appendChild(el('span', null, t.name));
         li.appendChild(el('span', 'soft', [t.model, t.appVersion ? 'Avid Viewer ' + t.appVersion : '', 'linked ' + when(t.linkedAt), 'last seen ' + when(t.lastSeen), t.removedAt ? 'removed ' + when(t.removedAt) : ''].filter(Boolean).join(' · ')));
         if (!t.removedAt) { var x = el('button', 'linkish', 'Sign out this device'); x.type = 'button'; x.addEventListener('click', function () { ask('Sign out "' + t.name + '"?', 'The device unlinks itself the next time it checks in. Its playlists stay on the device.', false, false, function (reason) { return post('/api/admin/revoke-tv', { deviceId: t.id, reason: reason }); }, id); }); li.appendChild(x); }
+        if (!t.removedAt && profs.length) {
+          if (!t.managed) li.appendChild(el('span', 'soft adm-profs', 'Profiles: can be chosen once it has checked in (within a minute or so, app 1.15.0 or later).'));
+          else {
+            var pc = profileChecks(t.profiles, 'Profiles on ' + t.name), sv = el('button', 'linkish', 'Save profiles'); sv.type = 'button'; sv.hidden = true;
+            pc.insertBefore(el('span', 'soft', t.profiles.length ? 'Profiles:' : 'No profiles, so no playlists from the account:'), pc.firstChild);
+            pc.addEventListener('change', function () { sv.hidden = pc.ids().slice().sort().join() === t.profiles.slice().sort().join(); });
+            sv.addEventListener('click', function () {
+              var ids = pc.ids();
+              ask('Change the profiles on “' + t.name + '”?', ids.length ? 'It will have: ' + profileList(ids) + '. It picks this up within about a minute while Avid Viewer is open, and playlists none of them has are removed from it.' + LOGINS : 'With no profiles, it gets no playlists from the account, and the ones it got from it are removed.', false, false,
+                function (reason) { return post('/api/admin/device-profiles', { userId: u.id, deviceId: t.id, profiles: ids, reason: reason }); }, id);
+            });
+            pc.appendChild(sv); li.appendChild(pc);
+          }
+        }
         tvs.appendChild(li);
       });
       box.appendChild(tvs);

@@ -17,7 +17,7 @@
 import { announcementsFor, tvAnnouncementSeen } from './announcements.js';
 import { tvPostal, tvPostalSave } from './setup.js';
 import { handlePlaylistTvApi, liveOrderFor } from './playlists.js';
-import { handleProfileTvApi } from './profiles.js';
+import { handleProfileTvApi, accountProfileIds } from './profiles.js';
 import { handleShareTvApi } from './share.js';
 import { handleListsTvApi } from './lists.js';
 import { handleHistoryTvApi } from './history.js';
@@ -85,6 +85,11 @@ async function newDevice(env, userId, info) {
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7 WHERE (SELECT COUNT(*) FROM devices WHERE user_id = ?2 AND revoked_at IS NULL) < ?8`
   ).bind(id, userId, await sha256hex(token), info.name || info.model || 'Device', info.model || null, info.appVersion || null, now, await deviceLimit(env, userId)).run();
   if (!r.meta?.changes) return null;
+  // Profiles an admin chose while linking it (linkForAdmin); one removed since then is left out.
+  if (info.profiles?.length) {
+    const ids = await accountProfileIds(env, userId, info.profiles);
+    if (ids.length) await env.DB.batch(ids.map((p) => env.DB.prepare('INSERT OR IGNORE INTO device_profiles (device_id, profile_id, user_id) VALUES (?1, ?2, ?3)').bind(id, p, userId)));
+  }
   const u = await env.DB.prepare('SELECT email FROM users WHERE id = ?1').bind(userId).first();
   return { token, deviceId: id, name: info.name || info.model || 'Device', email: u?.email || '' };
 }
@@ -138,7 +143,7 @@ async function tvPoll(request, env) {
   if (!code) return json({ status: 'expired' }, 400);
   const hash = await sha256hex(code);
   const now = Date.now();
-  const row = await env.DB.prepare("SELECT id, status, user_id, device_name, device_model, app_version, expires_at, full_at FROM link_codes WHERE kind = 'tv' AND secret_hash = ?1")
+  const row = await env.DB.prepare("SELECT id, status, user_id, device_name, device_model, app_version, expires_at, full_at, profiles FROM link_codes WHERE kind = 'tv' AND secret_hash = ?1")
     .bind(hash).first();
   if (!row || row.status === 'used' || row.expires_at < now) return json({ status: 'expired' });
   await env.DB.prepare('UPDATE link_codes SET last_poll = ?1 WHERE id = ?2').bind(now, row.id).run();
@@ -146,11 +151,11 @@ async function tvPoll(request, env) {
   if (row.status !== 'approved') return json(row.full_at ? { status: 'pending', full: true, limit: await deviceLimit(env, row.user_id) } : { status: 'pending' });
   const used = await env.DB.prepare("UPDATE link_codes SET status = 'used' WHERE id = ?1 AND status = 'approved'").bind(row.id).run();
   if (!used.meta?.changes) return json({ status: 'expired' });
-  const d = await newDevice(env, row.user_id, { name: row.device_name, model: row.device_model, appVersion: row.app_version });
+  const d = await newDevice(env, row.user_id, { name: row.device_name, model: row.device_model, appVersion: row.app_version, profiles: row.profiles ? JSON.parse(row.profiles) : null });
   if (!d) {
     // The account filled up between Add this device and now (two approved at once): the code waits again, and the
     // website says why the next time it's entered.
-    await env.DB.prepare("UPDATE link_codes SET status = 'pending', user_id = NULL, full_at = ?2 WHERE id = ?1").bind(row.id, now).run();
+    await env.DB.prepare("UPDATE link_codes SET status = 'pending', user_id = NULL, profiles = NULL, full_at = ?2 WHERE id = ?1").bind(row.id, now).run();
     return json({ status: 'pending', full: true, limit: await deviceLimit(env, row.user_id) });
   }
   return json({ status: 'approved', ...d });
@@ -300,8 +305,8 @@ export async function lookupForAdmin(env, code) {
   return { name: row.device_name || '', model: row.device_model || '', appVersion: row.app_version || '', showing: Date.now() - (row.last_poll || 0) < 60_000 };
 }
 
-/** Admin: links the device showing this code to [userId]. {error, status}, or {name, model} once approved. */
-export async function linkForAdmin(env, userId, code, newName) {
+/** Admin: links the device showing this code to [userId], with [profiles] (the account's profile ids) on it once it links. {error, status}, or {name, model} once approved. */
+export async function linkForAdmin(env, userId, code, newName, profiles) {
   const row = await pendingTv(env, code);
   if (!row) return { status: 404, error: "That code wasn't found or has already been used. Codes last an hour: ask for the one on the device now." };
   const limit = await deviceLimit(env, userId);
@@ -309,10 +314,11 @@ export async function linkForAdmin(env, userId, code, newName) {
     return { status: 409, error: `This account already has ${devs(limit)}, the most it can have. Sign one out or change its limit first.` };
   }
   const name = clip(newName, 60) || row.device_name || row.device_model || 'Device';
-  const r = await env.DB.prepare("UPDATE link_codes SET status = 'approved', user_id = ?1, device_name = ?2, full_at = NULL WHERE id = ?3 AND status = 'pending'")
-    .bind(userId, name, row.id).run();
+  const ids = await accountProfileIds(env, userId, profiles);
+  const r = await env.DB.prepare("UPDATE link_codes SET status = 'approved', user_id = ?1, device_name = ?2, profiles = ?4, full_at = NULL WHERE id = ?3 AND status = 'pending'")
+    .bind(userId, name, row.id, ids.length ? JSON.stringify(ids) : null).run();
   if (!r.meta?.changes) return { status: 409, error: 'That code was just used.' };
-  return { name, model: row.device_model || '' };
+  return { name, model: row.device_model || '', profiles: ids };
 }
 
 export async function linkSetupToken(env, user) {

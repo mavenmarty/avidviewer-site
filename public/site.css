@@ -609,6 +609,12 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .adm-license { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0 10px; }
 .adm-license select { padding: 6px 8px; border-radius: 8px; }
 .adm-warn { color: #F5C77E; }
+.adm-profs { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 14px; }
+.rows li .adm-profs > .soft:first-child { flex: 0 0 auto; color: var(--muted); font-weight: 400; }
+.adm-profs label { display: inline-flex; gap: 6px; align-items: center; }
+.adm-profs [hidden] { display: none; }
+.adm-link .adm-profs input, .adm-profs input { min-width: 0; margin: 0; }
+.adm-link .adm-profs { margin: 4px 0; }
 .acct-license { margin: 0 0 14px; }
 
 /* Nov 21, 2026: Reseller lines card on Admin › Dashboard (full width) */

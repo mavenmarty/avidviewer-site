@@ -11,6 +11,7 @@ import { json, body, randomToken, sendSignInLink } from './auth.js';
 import { handleMapsAdmin } from './maps.js';
 import { backupsFor, MAX_DEVICES, lookupForAdmin, linkForAdmin } from './devices.js';
 import { removeAccountPlaylist, renameAccountPlaylist } from './playlists.js';
+import { setDeviceProfiles } from './profiles.js';
 import { adminLicense, licenseFor, licensesByUser, endingSoon } from './licenses.js';
 import { adminReseller, adminLinesFor, handleResellerAdmin, adminPackages, hostsFor, configured as resellerOn } from './reseller.js';
 import { adminBeta, adminBetaChoose, adminBetaOffer } from './beta.js';
@@ -92,13 +93,15 @@ async function userDetail(env, url) {
   const counts = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM account_playlists p WHERE p.user_id = ?1 AND p.removing = 0) AS playlists,
             (SELECT COUNT(*) FROM device_playlists dp JOIN devices dv ON dv.id = dp.device_id AND dv.revoked_at IS NULL
               WHERE dp.user_id = ?1 AND dp.remote_id IS NULL) AS device_only`).bind(u.id).first();
-  const [devices, sessions, passkeys, notes, log, pkFails] = await Promise.all([
-    all('SELECT id, name, model, app_version, created_at, last_seen, revoked_at FROM devices WHERE user_id = ?1 ORDER BY revoked_at IS NOT NULL, last_seen DESC'),
+  const [devices, sessions, passkeys, notes, log, pkFails, profiles, onDevice] = await Promise.all([
+    all('SELECT id, name, model, app_version, created_at, last_seen, revoked_at, managed_at FROM devices WHERE user_id = ?1 ORDER BY revoked_at IS NOT NULL, last_seen DESC'),
     all('SELECT label, method, created_at, last_seen, expires_at FROM sessions WHERE user_id = ?1 ORDER BY last_seen DESC'),
     all('SELECT name, created_at, last_used FROM passkeys WHERE user_id = ?1 ORDER BY created_at'),
     all('SELECT admin_email, at, text FROM admin_notes WHERE user_id = ?1 ORDER BY at DESC'),
     all('SELECT at, admin_email, action, detail, reason FROM admin_audit WHERE target_id = ?1 ORDER BY at DESC LIMIT 50'),
     all('SELECT at, browser, step, error, message FROM passkey_failures WHERE user_id = ?1 ORDER BY at DESC LIMIT 10').catch(() => []),
+    all('SELECT id, name, kids FROM profiles WHERE user_id = ?1 ORDER BY sort, created_at'),
+    all('SELECT device_id, profile_id FROM device_profiles WHERE user_id = ?1'),
   ]);
   // Dec 7, 2026 (owner): each playlist in the account, so an admin can rename or remove one.
   const accountPlaylists = (await all(`SELECT p.id, p.name, p.type, p.created_at, p.removing,
@@ -112,7 +115,8 @@ async function userDetail(env, url) {
     user: { id: u.id, email: u.email, status: u.status, role: u.role, createdAt: u.created_at, lastSignIn: u.last_sign_in, watchHistory: Boolean(u.watch_history), deviceLimit: u.device_limit || MAX_DEVICES, deviceLimitCustom: Boolean(u.device_limit), usualDeviceLimit: MAX_DEVICES, playlists: counts?.playlists || 0, deviceOnlyPlaylists: counts?.device_only || 0, license: await licenseFor(env, u.id) },
     licenses: (await env.DB.prepare('SELECT kind, starts_at, ends_at, source, granted_by, note, created_at, revoked_at FROM licenses WHERE user_id = ?1 ORDER BY created_at DESC').bind(u.id).all()).results
       .map((l) => ({ kind: l.kind, startsAt: l.starts_at, endsAt: l.ends_at, source: l.source, by: l.granted_by, note: l.note, revokedAt: l.revoked_at })),
-    devices: devices.map((d) => ({ id: d.id, name: d.name, model: d.model, appVersion: d.app_version, linkedAt: d.created_at, lastSeen: d.last_seen, removedAt: d.revoked_at })),
+    devices: devices.map((d) => ({ id: d.id, name: d.name, model: d.model, appVersion: d.app_version, linkedAt: d.created_at, lastSeen: d.last_seen, removedAt: d.revoked_at, managed: Boolean(d.managed_at), profiles: onDevice.filter((x) => x.device_id === d.id).map((x) => x.profile_id) })),
+    profiles: profiles.map((p) => ({ id: p.id, name: p.name, kids: Boolean(p.kids) })),
     sessions: sessions.filter((s) => s.expires_at > Date.now()).map((s) => ({ label: s.label, method: s.method, createdAt: s.created_at, lastSeen: s.last_seen })),
     passkeys: passkeys.map((p) => ({ name: p.name, createdAt: p.created_at, lastUsed: p.last_used })),
     accountPlaylists,
@@ -203,10 +207,29 @@ async function linkDevice(request, env, admin) {
   if (!u) return json({ error: 'No such account.' }, 404);
   if (u.status !== 'active') return json({ error: 'This account is suspended; lift the suspension first.' }, 400);
   if (!reason) return json({ error: 'Give a reason (it goes in the audit log).' }, 400);
-  const r = await linkForAdmin(env, u.id, b?.code, b?.name);
+  const r = await linkForAdmin(env, u.id, b?.code, b?.name, b?.profiles);
   if (r.error) return json({ error: r.error }, r.status);
-  await audit(env, admin, 'link_device', u, r.name + (r.model && r.model !== r.name ? ` (${r.model})` : ''), reason);
+  await audit(env, admin, 'link_device', u, r.name + (r.model && r.model !== r.name ? ` (${r.model})` : '') + (r.profiles.length ? ', profiles: ' + await profileNames(env, u.id, r.profiles) : ''), reason);
   return json({ ok: true, name: r.name });
+}
+
+async function profileNames(env, userId, ids) {
+  const all = (await env.DB.prepare('SELECT id, name FROM profiles WHERE user_id = ?1 ORDER BY sort, created_at').bind(userId).all()).results;
+  return all.filter((p) => ids.includes(p.id)).map((p) => p.name).join(', ') || 'none';
+}
+
+/** Dec 27, 2026 (owner): which of the account's profiles a linked device has, as on its Devices page. */
+async function deviceProfilesSet(request, env, admin) {
+  const b = await body(request);
+  const reason = needReason(b);
+  const u = await target(env, b?.userId);
+  if (!u) return json({ error: 'No such account.' }, 404);
+  if (!reason) return json({ error: 'Give a reason (it goes in the audit log).' }, 400);
+  if (!Array.isArray(b?.profiles)) return json({ error: 'Choose the profiles.' }, 400);
+  const r = await setDeviceProfiles(env, u.id, b?.deviceId, b.profiles);
+  if (r.error) return json({ error: r.error }, r.status);
+  await audit(env, admin, 'device_profiles', u, `${r.name}: ${await profileNames(env, u.id, r.ids)}`, reason);
+  return json({ ok: true });
 }
 
 /** Dec 3, 2026 (owner): one account's device limit ([limit] empty or null: back to the usual). Devices already linked stay. */
@@ -346,6 +369,7 @@ export async function handleAdminApi(request, env, url, user) {
     case '/api/admin/license': return adminLicense(request, env, user, audit, body);
     case '/api/admin/revoke-tv': return revokeTv(request, env, user);
     case '/api/admin/link-device/lookup': return linkDeviceLookup(request, env);
+    case '/api/admin/device-profiles': return deviceProfilesSet(request, env, user);
     case '/api/admin/link-device': return linkDevice(request, env, user);
     case '/api/admin/suspend': return suspend(request, env, user);
     case '/api/admin/device-limit': return setDeviceLimit(request, env, user);

@@ -634,16 +634,27 @@ export async function profileVisibility(request, env, user) {
   return json({ ok: true, profileId: prof, playlistId: pl, data: vis, updatedAt: now });
 }
 
+/** Puts exactly [profiles] on a device of [userId]: {error, status}, or {name, ids, pending}. Also used by Admin. */
+export async function setDeviceProfiles(env, userId, deviceId, profiles) {
+  const dev = await env.DB.prepare('SELECT id, name, managed_at FROM devices WHERE id = ?1 AND user_id = ?2 AND revoked_at IS NULL').bind(clip(deviceId, 40), userId).first();
+  if (!dev) return { status: 404, error: 'That device is no longer linked.' };
+  if (!dev.managed_at) return { status: 400, error: 'Update Avid Viewer on this device to 1.15.0 or later and open it once, then choose its profiles.' };
+  const ids = await accountProfileIds(env, userId, profiles);
+  const stmts = [env.DB.prepare('DELETE FROM device_profiles WHERE device_id = ?1').bind(dev.id)];
+  for (const id of ids) stmts.push(env.DB.prepare('INSERT INTO device_profiles (device_id, profile_id, user_id) VALUES (?1, ?2, ?3)').bind(dev.id, id, userId));
+  await env.DB.batch(stmts);
+  return { name: dev.name, ids, pending: await reconcile(env, userId) };
+}
+
+/** The ones of [profiles] that are this account's. */
+export async function accountProfileIds(env, userId, profiles) {
+  return [...new Set(await ownIds(env, 'profiles', userId, strList(profiles, 20, 40)))];
+}
+
 export async function deviceSetProfiles(request, env, user) {
   const b = await body(request);
-  const dev = await env.DB.prepare('SELECT id, managed_at FROM devices WHERE id = ?1 AND user_id = ?2 AND revoked_at IS NULL').bind(clip(b?.deviceId, 40), user.id).first();
-  if (!dev) return json({ error: 'That device is no longer linked.' }, 404);
-  if (!dev.managed_at) return json({ error: 'Update Avid Viewer on this device to 1.15.0 or later and open it once, then choose its profiles.' }, 400);
-  const ids = await ownIds(env, 'profiles', user.id, strList(b?.profiles, 20, 40));
-  const stmts = [env.DB.prepare('DELETE FROM device_profiles WHERE device_id = ?1').bind(dev.id)];
-  for (const id of ids) stmts.push(env.DB.prepare('INSERT INTO device_profiles (device_id, profile_id, user_id) VALUES (?1, ?2, ?3)').bind(dev.id, id, user.id));
-  await env.DB.batch(stmts);
-  return json({ ok: true, pending: await reconcile(env, user.id) });
+  const r = await setDeviceProfiles(env, user.id, b?.deviceId, b?.profiles);
+  return r.error ? json({ error: r.error }, r.status) : json({ ok: true, pending: r.pending });
 }
 
 export async function deviceStop(request, env, user) {
