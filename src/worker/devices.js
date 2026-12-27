@@ -31,7 +31,8 @@ import { tvMeExtras, handleResellerTvApi } from './reseller.js';
 import { tvReport, tvClaim as tvReportsClaim, wantsLog, tvReportForm, syncBugs, tvVerifyList, tvVerify } from './reports.js';
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // same as setup codes: no 0/O, 1/I/L
-const TV_CODE_TTL = 10 * 60 * 1000;
+// Dec 27, 2026 (owner): an hour (was 10 minutes), so support can link a device from a code a person sends (linkForAdmin).
+const TV_CODE_TTL = 60 * 60 * 1000;
 const SETUP_LINK_TTL = 30 * 60 * 1000;
 const STARTS_PER_IP = 20; // per hour
 /** Nov 20, 2026 (owner): an account can have at most 4 linked devices. Remove one on the Devices page to add another. */
@@ -267,21 +268,21 @@ export async function handleTvApi(request, env, realUrl) {
 async function pendingTv(env, code) {
   const c = normalizeCode(code);
   if (!c) return null;
-  return env.DB.prepare("SELECT id, device_name, device_model, app_version FROM link_codes WHERE kind = 'tv' AND user_code = ?1 AND status = 'pending' AND expires_at >= ?2")
+  return env.DB.prepare("SELECT id, device_name, device_model, app_version, last_poll FROM link_codes WHERE kind = 'tv' AND user_code = ?1 AND status = 'pending' AND expires_at >= ?2")
     .bind(c, Date.now()).first();
 }
 
 export async function linkLookup(request, env) {
   const b = await body(request);
   const row = await pendingTv(env, b?.code);
-  if (!row) return json({ error: "That code wasn't found. Codes last 10 minutes: check the device for the current one." }, 404);
+  if (!row) return json({ error: "That code wasn't found. Codes last an hour: check the device for the current one." }, 404);
   return json({ name: row.device_name || '', model: row.device_model || '', appVersion: row.app_version || '' });
 }
 
 export async function linkApprove(request, env, user) {
   const b = await body(request);
   const row = await pendingTv(env, b?.code);
-  if (!row) return json({ error: "That code wasn't found. Codes last 10 minutes: check the device for the current one." }, 404);
+  if (!row) return json({ error: "That code wasn't found. Codes last an hour: check the device for the current one." }, 404);
   if (await deviceCount(env, user.id) >= await deviceLimit(env, user.id)) {
     await env.DB.prepare('UPDATE link_codes SET full_at = ?1 WHERE id = ?2').bind(Date.now(), row.id).run();
     return limitReached(env, user.id);
@@ -290,6 +291,28 @@ export async function linkApprove(request, env, user) {
   await env.DB.prepare("UPDATE link_codes SET status = 'approved', user_id = ?1, device_name = ?2, full_at = NULL WHERE id = ?3 AND status = 'pending'")
     .bind(user.id, name, row.id).run();
   return json({ ok: true, name });
+}
+
+/** Admin › People › Devices: the device showing this code, before linking it. showing: it asked about the code just now. */
+export async function lookupForAdmin(env, code) {
+  const row = await pendingTv(env, code);
+  if (!row) return null;
+  return { name: row.device_name || '', model: row.device_model || '', appVersion: row.app_version || '', showing: Date.now() - (row.last_poll || 0) < 60_000 };
+}
+
+/** Admin: links the device showing this code to [userId]. {error, status}, or {name, model} once approved. */
+export async function linkForAdmin(env, userId, code, newName) {
+  const row = await pendingTv(env, code);
+  if (!row) return { status: 404, error: "That code wasn't found or has already been used. Codes last an hour: ask for the one on the device now." };
+  const limit = await deviceLimit(env, userId);
+  if (await deviceCount(env, userId) >= limit) {
+    return { status: 409, error: `This account already has ${devs(limit)}, the most it can have. Sign one out or change its limit first.` };
+  }
+  const name = clip(newName, 60) || row.device_name || row.device_model || 'Device';
+  const r = await env.DB.prepare("UPDATE link_codes SET status = 'approved', user_id = ?1, device_name = ?2, full_at = NULL WHERE id = ?3 AND status = 'pending'")
+    .bind(userId, name, row.id).run();
+  if (!r.meta?.changes) return { status: 409, error: 'That code was just used.' };
+  return { name, model: row.device_model || '' };
 }
 
 export async function linkSetupToken(env, user) {

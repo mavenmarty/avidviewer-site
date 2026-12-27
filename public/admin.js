@@ -23,7 +23,7 @@
   var ACTIONS = {
     'map.suggest': 'Applied or undid suggested fixes in a shared map',
     'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
-    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line', playlist_rename: 'Renamed a playlist', playlist_remove: 'Removed a playlist' };
+    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', link_device: 'Linked a device by its code', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line', playlist_rename: 'Renamed a playlist', playlist_remove: 'Removed a playlist' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
   var LENGTHS = [['7d', '7 days'], ['1m', '1 month'], ['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['perpetual', 'Perpetual']];
@@ -201,7 +201,9 @@
     });
   }
 
+  var shownUser = null;
   function loadUser(id) {
+    shownUser = id;
     get('/api/admin/user?id=' + encodeURIComponent(id)).then(function (d) {
       var box = $('adm-user'); box.innerHTML = '';
       var dlg = $('adm-user-dlg'); if (!dlg.open) { dlg.showModal(); dlg.scrollTop = 0; }
@@ -352,6 +354,29 @@
         ask('Change the device limit?', u.email + ' can then have ' + (v || u.usualDeviceLimit) + ' linked devices' + (v ? '' : ' (the usual)') + '. Devices already linked stay linked either way.', false, false, function (reason) { return post('/api/admin/device-limit', { userId: u.id, limit: v === '' ? null : Number(v), reason: reason }); }, id);
       });
       lim.appendChild(limBtn); box.appendChild(lim);
+      // Dec 27, 2026 (owner): link a device from the code a person sends to support.
+      if (u.status === 'active') {
+        var kf = el('form', 'adm-license adm-link'), kc = el('input'), kn = el('input'), kb = el('button', 'btn btn-ghost', 'Find device'), km = el('p', 'form-msg');
+        kb.type = 'submit'; km.setAttribute('role', 'status');
+        kc.placeholder = 'Code on their device'; kc.maxLength = 12; kc.autocomplete = 'off'; kc.spellcheck = false; kc.setAttribute('aria-label', 'Code shown on the device');
+        kn.placeholder = 'Device name (optional)'; kn.maxLength = 60; kn.autocomplete = 'off'; kn.setAttribute('aria-label', 'Name for the device (optional)');
+        kf.addEventListener('submit', function (e) {
+          e.preventDefault();
+          var code = kc.value.trim();
+          if (!code || kb.disabled) return;
+          kb.disabled = true; km.className = 'form-msg'; km.textContent = 'Looking…';
+          post('/api/admin/link-device/lookup', { code: code }).catch(function () { return { _ok: false }; }).then(function (r) {
+            kb.disabled = false; km.textContent = '';
+            if (!r._ok) { km.className = 'form-msg err'; km.textContent = r.error || "That didn't work."; return; }
+            var what = [r.name, r.model !== r.name ? r.model : '', r.appVersion ? 'Avid Viewer ' + r.appVersion : ''].filter(Boolean).join(' · ') || 'A device';
+            ask('Link this device to ' + u.email + '?', what + '. ' + (r.showing ? 'It links itself within a few seconds.' : 'It isn’t showing this code right now, so it may not link. Ask for the code it shows now.') + ' Playlists already in the account may wait until they sign in on the website with their passkey. Make sure the person who sent the code owns this account.', false, false,
+              function (reason) { return post('/api/admin/link-device', { userId: u.id, code: code, name: kn.value, reason: reason }).then(function (x) { if (x._ok) setTimeout(function () { var typing = Array.prototype.some.call($('adm-user').querySelectorAll('input, textarea'), function (i) { return i.value; }); if ($('adm-user-dlg').open && shownUser === u.id && !$('adm-dialog').open && !typing) loadUser(u.id); }, 8000); return x; }); }, id);
+          });
+        });
+        [kc, kn, kb].forEach(function (x) { kf.appendChild(x); });
+        box.appendChild(el('p', 'soft', 'Link a device: enter the 8-character code it shows (welcome screen, or Settings › Account). It must stay on with that code showing.'));
+        box.appendChild(kf); box.appendChild(km);
+      }
       var tvs = el('ul', 'rows');
       if (!d.devices.length) tvs.appendChild(el('li', 'soft', 'No devices linked.'));
       d.devices.forEach(function (t) {

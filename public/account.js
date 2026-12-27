@@ -108,7 +108,7 @@
     function lookup() {
       say(lmsg, 'Looking for the device…');
       post('/api/link/lookup', { code: codeIn.value }).then(function (d) {
-        if (!d._ok) { say(lmsg, d.error || "That code wasn't found. Check the code on the device; a code works for 10 minutes, and the welcome screen shows a new one when it runs out.", true); return; }
+        if (!d._ok) { say(lmsg, d.error || "That code wasn't found. Check the code on the device; a code works for an hour, and the welcome screen shows a new one when it runs out.", true); return; }
         found = d; say(lmsg, '');
         document.getElementById('link-tv').textContent = 'Found: ' + ([d.model, d.appVersion ? 'Avid Viewer ' + d.appVersion : ''].filter(Boolean).join(' · ') || 'a device');
         document.getElementById('link-name').value = d.name || '';

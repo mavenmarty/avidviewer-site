@@ -9,7 +9,7 @@
 
 import { json, body, randomToken, sendSignInLink } from './auth.js';
 import { handleMapsAdmin } from './maps.js';
-import { backupsFor, MAX_DEVICES } from './devices.js';
+import { backupsFor, MAX_DEVICES, lookupForAdmin, linkForAdmin } from './devices.js';
 import { removeAccountPlaylist, renameAccountPlaylist } from './playlists.js';
 import { adminLicense, licenseFor, licensesByUser, endingSoon } from './licenses.js';
 import { adminReseller, adminLinesFor, handleResellerAdmin, adminPackages, hostsFor, configured as resellerOn } from './reseller.js';
@@ -190,6 +190,25 @@ async function revokeTv(request, env, admin) {
   return json({ ok: true });
 }
 
+/** Dec 27, 2026 (owner): the device showing a code a person sent to support, to check before linking it. */
+async function linkDeviceLookup(request, env) {
+  const d = await lookupForAdmin(env, (await body(request))?.code);
+  return d ? json(d) : json({ error: "That code wasn't found. Codes are 8 characters and last an hour: ask for the one on the device now." }, 404);
+}
+
+async function linkDevice(request, env, admin) {
+  const b = await body(request);
+  const reason = needReason(b);
+  const u = await target(env, b?.userId);
+  if (!u) return json({ error: 'No such account.' }, 404);
+  if (u.status !== 'active') return json({ error: 'This account is suspended; lift the suspension first.' }, 400);
+  if (!reason) return json({ error: 'Give a reason (it goes in the audit log).' }, 400);
+  const r = await linkForAdmin(env, u.id, b?.code, b?.name);
+  if (r.error) return json({ error: r.error }, r.status);
+  await audit(env, admin, 'link_device', u, r.name + (r.model && r.model !== r.name ? ` (${r.model})` : ''), reason);
+  return json({ ok: true, name: r.name });
+}
+
 /** Dec 3, 2026 (owner): one account's device limit ([limit] empty or null: back to the usual). Devices already linked stay. */
 async function setDeviceLimit(request, env, admin) {
   const b = await body(request);
@@ -326,6 +345,8 @@ export async function handleAdminApi(request, env, url, user) {
     case '/api/admin/playlist/remove': return playlistRemove(request, env, user);
     case '/api/admin/license': return adminLicense(request, env, user, audit, body);
     case '/api/admin/revoke-tv': return revokeTv(request, env, user);
+    case '/api/admin/link-device/lookup': return linkDeviceLookup(request, env);
+    case '/api/admin/link-device': return linkDevice(request, env, user);
     case '/api/admin/suspend': return suspend(request, env, user);
     case '/api/admin/device-limit': return setDeviceLimit(request, env, user);
     case '/api/admin/end-sessions': return endSessions(request, env, user);
