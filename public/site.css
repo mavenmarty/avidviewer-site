@@ -613,8 +613,10 @@ button.btn-ghost { background: transparent; color: var(--text); }
 .rows li .adm-profs > .soft:first-child { flex: 0 0 auto; color: var(--muted); font-weight: 400; }
 .adm-profs label { display: inline-flex; gap: 6px; align-items: center; }
 .adm-profs [hidden] { display: none; }
-.adm-link .adm-profs input, .adm-profs input { min-width: 0; margin: 0; }
-.adm-link .adm-profs { margin: 4px 0; }
+.adm-link .adm-profs input, .adm-addpl .adm-profs input, .adm-profs input { min-width: 0; margin: 0; }
+.adm-link .adm-profs, .adm-addpl .adm-profs { margin: 4px 0; }
+.adm-addpl .wide { flex: 1 1 260px; }
+.adm-addpl .form-msg { flex-basis: 100%; margin: 0; }
 .acct-license { margin: 0 0 14px; }
 
 /* Nov 21, 2026: Reseller lines card on Admin › Dashboard (full width) */
@@ -622,7 +624,7 @@ button.btn-ghost { background: transparent; color: var(--text); }
 #adm-rs-hosts input { flex: 1; min-width: 240px; background: var(--card-2); border: 1px solid var(--line-2); border-radius: 10px; color: var(--text); font: 15px var(--body); padding: 10px 12px; }
 
 /* Nov 21, 2026: Admin › People › Add a line */
-.adm-addline input, .adm-link input { background: var(--card-2); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); font: 14px var(--body); padding: 6px 8px; min-width: 120px; }
+.adm-addline input, .adm-link input, .adm-addpl input { background: var(--card-2); border: 1px solid var(--line-2); border-radius: 8px; color: var(--text); font: 14px var(--body); padding: 6px 8px; min-width: 120px; }
 .adm-addline input[hidden], .adm-addline select[hidden] { display: none; }
 
 /* Nov 21, 2026: Admin › People: accounts full width, the account in a large window */

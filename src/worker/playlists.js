@@ -168,6 +168,40 @@ export async function playlistsSave(request, env, user) {
   return json({ ok: true, id, pending: await pendingLogins(env, user.id) });
 }
 
+/**
+ * Dec 30, 2026 (owner): Admin › People › an account › Playlists › Add playlist. The admin's browser locks the link for each
+ * device that gets it, so it arrives without the customer's passkey, and for the account's own key when there is one, so
+ * the account keeps it at the next passkey unlock (as with a reseller line). The site never sees the link.
+ */
+export async function addPlaylistForAdmin(env, userId, b) {
+  const fail = (error, status = 400) => ({ error, status });
+  const RELOAD = "The link wasn't locked correctly. Reload the page and try again.";
+  const name = clip(b?.name, 60);
+  if (!name) return fail('Give the playlist a name.');
+  const seals = Array.isArray(b?.seals) ? b.seals.slice(0, 50) : [];
+  if (seals.some((s) => !sealedOk(s?.payload)) || (b?.sealed != null && !sealedOk(b.sealed))) return fail(RELOAD);
+  const key = await env.DB.prepare('SELECT 1 FROM account_keys WHERE user_id = ?1').bind(userId).first();
+  if (key && !b?.sealed) return fail(RELOAD);
+  const asked = new Set(Array.isArray(b?.profiles) ? b.profiles.map(String) : []);
+  const profiles = (await env.DB.prepare('SELECT id FROM profiles WHERE user_id = ?1').bind(userId).all()).results.map((r) => r.id).filter((x) => asked.has(x));
+  const locked = new Set(seals.map((s) => String(s.deviceId || '')));
+  const reach = (await env.DB.prepare(`SELECT dp.device_id, dp.profile_id FROM device_profiles dp JOIN devices d ON d.id = dp.device_id
+      WHERE d.user_id = ?1 AND d.revoked_at IS NULL AND d.managed_at IS NOT NULL AND d.pubkey IS NOT NULL`).bind(userId).all()).results
+    .some((r) => profiles.includes(r.profile_id) && locked.has(r.device_id));
+  // With nobody to lock it for, the link would be lost.
+  if (!key && !reach) return fail('Nothing can keep the link yet: choose a profile that is on a linked device, or ask them to set up a passkey on their Playlists page.');
+  const id = randomToken(12), now = Date.now();
+  const ins = await env.DB.prepare(`INSERT INTO account_playlists (id, user_id, name, type, vault, sealed, created_at, updated_at) SELECT ?1, ?2, ?3, 'm3u', NULL, ?4, ?5, ?5
+      WHERE NOT EXISTS (SELECT 1 FROM account_playlists o WHERE o.user_id = ?2 AND o.removing = 0 AND lower(o.name) = lower(?3))`)
+    .bind(id, userId, name, key ? JSON.stringify(b.sealed) : null, now).run();
+  if (!ins.meta?.changes) return fail(`The account already has a playlist called ${name}. Choose another name.`, 409);
+  if (profiles.length) await env.DB.batch(profiles.map((p) => env.DB.prepare('INSERT INTO profile_playlists (profile_id, playlist_id, user_id) VALUES (?1, ?2, ?3)').bind(p, id, userId)));
+  await reconcile(env, userId);
+  await applySeals(env, userId, id, seals, false);
+  const devices = (await env.DB.prepare("SELECT COUNT(*) AS n FROM playlist_targets WHERE playlist_id = ?1 AND status = 'waiting'").bind(id).first())?.n || 0;
+  return { id, name, devices, profiles };
+}
+
 /** GET /api/account/playlists/vault?id=: the playlist's login, still locked with the account's vault key. */
 export async function playlistVault(env, user, url) {
   const row = await env.DB.prepare('SELECT vault FROM account_playlists WHERE id = ?1 AND user_id = ?2').bind(url.searchParams.get('id') || '', user.id).first();

@@ -23,7 +23,7 @@
   var ACTIONS = {
     'map.suggest': 'Applied or undid suggested fixes in a shared map',
     'map.join': 'Joined channels in a shared map', 'map.split': 'Split a copy off in a shared map', 'map.category': 'Changed a category in a shared map',
-    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', link_device: 'Linked a device by its code', device_profiles: 'Chose a device’s profiles', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line', playlist_rename: 'Renamed a playlist', playlist_remove: 'Removed a playlist' };
+    'map.create': 'Made a shared channel map', 'map.rebuild': 'Asked for a channel map to be built again', 'map.remove': 'Removed a shared channel map', 'map.fix': 'Moved a channel in a shared map', suspend: 'Suspended', device_limit: 'Changed the device limit', unsuspend: 'Lifted suspension', 'delete': 'Deleted account', revoke_tv: 'Signed out device', playlist_add: 'Added a playlist', link_device: 'Linked a device by its code', device_profiles: 'Chose a device’s profiles', resend_link: 'Sent sign-in link', end_sessions: 'Signed out browsers', note: 'Added note', beta_choose: 'Chose for the beta', beta_remove: 'Took out of the beta', beta_offer: 'Offered beta build', announce_send: 'Sent a message to the app', announce_withdraw: 'Withdrew a message', report_add: 'Added a report to a bug', report_file: 'Filed a bug', report_not_app: 'Marked a report not an app problem', report_need_info: 'Asked for details', report_ignore: 'Ignored a report', report_undo: 'Undid an automatic match', report_reopen: 'Put a report back in the queue', bug_note: 'Changed what a bug says', license_grant: 'Granted a license', license_revoke: 'Revoked licenses', reseller_renew: 'Asked for a line renewal', reseller_renew_cancel: 'Cancelled a line renewal', reseller_renew_resolve: 'Resolved a line renewal', reseller_enable: 'Turned on a line', reseller_disable: 'Turned off a line', reseller_hosts: 'Changed the reseller addresses', reseller_add_new: 'Added a new line', reseller_add_existing: 'Added an existing line', playlist_rename: 'Renamed a playlist', playlist_remove: 'Removed a playlist' };
   var RSSTATUS = { pending: 'Waiting for a device', running: 'Renewing', done: 'Renewed', failed: 'Failed', unknown: 'Result unknown: check the panel', cancelled: 'Cancelled', expired: 'No device checked in' };
   // Nov 20, 2026: licenses. Lengths match LENGTHS in src/worker/licenses.js.
   var LENGTHS = [['7d', '7 days'], ['1m', '1 month'], ['3m', '3 months'], ['6m', '6 months'], ['1y', '1 year'], ['perpetual', 'Perpetual']];
@@ -126,6 +126,45 @@
     var first = v.split(/[\s,]+/).filter(Boolean)[0];
     ask('Save the reseller addresses?', 'Devices check playlists on these addresses with the provider: ' + (v.trim() || '(none)') + (al.trim() && first ? '. Logins on ' + al.trim() + ' move to ' + first + '.' : ''), false, false, function (reason) { return after(post('/api/admin/reseller/hosts', { hosts: v, aliases: al, reason: reason })); }, null);
   });
+
+  /**
+   * Dec 30, 2026 (owner): Add playlist, an M3U link put in the account for the customer. The link is locked here, for each
+   * device that gets it and for the account's own key (playlists.js), so it never leaves this page readable.
+   */
+  function addPlaylistForm(u, d, profileChecks, reloadId) {
+    var f = el('form', 'adm-license adm-addpl'), msg = el('p', 'form-msg'), profs = d.profiles || [];
+    msg.setAttribute('role', 'status');
+    function field(label, wide) { var i = el('input', wide ? 'wide' : null); i.placeholder = label; i.setAttribute('aria-label', label); i.autocomplete = 'off'; i.spellcheck = false; f.appendChild(i); return i; }
+    var name = field('Playlist name'); name.maxLength = 60;
+    var link = field('M3U link', true), guide = field('Guide link (XMLTV), if separate', true);
+    var checks = profileChecks(profs.map(function (p) { return p.id; }), 'Profiles for the new playlist');
+    if (profs.length) { checks.insertBefore(el('span', 'soft', 'Profiles:'), checks.firstChild); f.appendChild(checks); }
+    var go = el('button', 'btn btn-ghost', 'Add playlist'); go.type = 'submit'; f.appendChild(go); f.appendChild(msg);
+    function say(t) { msg.className = 'form-msg err'; msg.textContent = t; }
+    f.addEventListener('submit', function (e) {
+      e.preventDefault(); msg.textContent = '';
+      var n = name.value.trim(), m3u = link.value.trim(), epg = guide.value.trim(), chosen = checks.ids();
+      if (!n) { say('Give the playlist a name.'); return name.focus(); }
+      if (!webLink(m3u)) { say('Enter the M3U link, starting with http:// or https://.'); return link.focus(); }
+      if (epg && !webLink(epg)) { say('The guide link should start with http:// or https://.'); return guide.focus(); }
+      // As the server sends it: linked devices with one of these profiles, on an app that uses account profiles.
+      var mine = d.devices.filter(function (t) { return !t.removedAt && t.managed && t.profiles.some(function (p) { return chosen.indexOf(p) >= 0; }); });
+      var ready = mine.filter(function (t) { return t.pubkey; });
+      if (!ready.length && !d.accountPubkey) return say('Nothing can keep the link yet: ' + (profs.length ? 'choose a profile that is on a linked device' : 'link a device first') + ', or ask them to set up a passkey on their Playlists page.');
+      var names = ready.map(function (t) { return t.name; }).join(', ');
+      ask('Add “' + n + '” to ' + u.email + '?',
+        (ready.length ? 'Goes to ' + names + ' within about a minute while Avid Viewer is open there, without their passkey. ' : 'No linked device gets it yet. ') +
+        (d.accountPubkey ? 'Devices that get it later need them to unlock their Playlists page with their passkey once.' : 'They have no passkey set up, so devices that get it later wait until they set one up on their Playlists page.') +
+        ' The link is locked in this browser and can’t be shown again here.', false, false, async function (reason) {
+          var full = { name: n, type: 'm3u', epgUrl: epg, m3uUrl: m3u }, P = window.AvidPlaylists, seals = [];
+          for (var i = 0; i < ready.length; i++) seals.push({ deviceId: ready[i].id, payload: await P.seal(ready[i].pubkey, full) });
+          return post('/api/admin/playlist/add', { userId: u.id, name: n, profiles: chosen, seals: seals, reason: reason,
+            sealed: d.accountPubkey ? await P.seal(d.accountPubkey, full, P.ACCOUNT) : null });
+        }, reloadId);
+    });
+    return f;
+  }
+  function webLink(s) { try { return /^https?:\/\//i.test(s) && Boolean(new URL(s).hostname); } catch (e) { return false; } }
 
   // Nov 21, 2026: Add a line to an account: a new one from the panel, or one that already exists there.
   var shownLogin = null, packages = null;
@@ -245,6 +284,19 @@
         box.appendChild(ll);
       }
 
+      // Dec 27, 2026 (owner): the account's profiles as checkboxes, for a linked device and for one being linked.
+      var profs = d.profiles || [];
+      function profileChecks(on, label) {
+        var w = el('div', 'adm-profs'); w.setAttribute('role', 'group'); w.setAttribute('aria-label', label);
+        profs.forEach(function (p) {
+          var l = el('label'), c = el('input'); c.type = 'checkbox'; c.defaultChecked = on.indexOf(p.id) >= 0; c.dataset.id = p.id;
+          l.appendChild(c); l.appendChild(document.createTextNode(' ' + p.name + (p.kids ? ' (Kids)' : ''))); w.appendChild(l);
+        });
+        w.ids = function () { return Array.prototype.filter.call(w.querySelectorAll('input'), function (c) { return c.checked; }).map(function (c) { return c.dataset.id; }); };
+        return w;
+      }
+      function profileList(ids) { return profs.filter(function (p) { return ids.indexOf(p.id) >= 0; }).map(function (p) { return p.name; }).join(', '); }
+
       // Dec 7, 2026 (owner): every playlist in the account, with Rename and Remove. Logins stay locked; only names show.
       var apl = d.accountPlaylists || [];
       box.appendChild(el('h3', null, 'Playlists' + (apl.length ? ' · ' + apl.length : '')));
@@ -255,7 +307,8 @@
       apl.forEach(function (p) {
         var li = el('li'); li.appendChild(el('span', seen[p.name.toLowerCase()] > 1 ? 'adm-warn' : null, p.name + (seen[p.name.toLowerCase()] > 1 ? ' (same name as another)' : '')));
         li.appendChild(el('span', 'soft', [p.type === 'm3u' ? 'M3U' : 'Xtream', 'added ' + when(p.createdAt), plural(p.profiles, 'profile'),
-          p.onDevices ? 'on ' + plural(p.onDevices, 'device') : 'on no device yet', p.waiting ? p.waiting + ' waiting' : '', p.line ? 'reseller line ' + p.line : '',
+          p.onDevices ? 'on ' + plural(p.onDevices, 'device') : 'on no device yet', p.waiting ? p.waiting + ' waiting' : '', p.failed ? 'couldn’t be added on ' + plural(p.failed, 'device') : '',
+          p.unkept ? 'waiting for their passkey to keep the login' : '', p.line ? 'reseller line ' + p.line : '',
           p.removing ? 'being removed' : ''].filter(Boolean).join(' · ')));
         if (!p.removing) {
           var rn = el('button', 'linkish', 'Rename'); rn.type = 'button';
@@ -277,6 +330,7 @@
         pul.appendChild(li);
       });
       box.appendChild(pul);
+      if (u.status === 'active') box.appendChild(addPlaylistForm(u, d, profileChecks, id));
 
       // lines confirmed in this account: renew (from your credits, at a device's next check-in), turn on/off.
       var s8 = d.reseller || { lines: [], renewals: [] };
@@ -354,18 +408,6 @@
         ask('Change the device limit?', u.email + ' can then have ' + (v || u.usualDeviceLimit) + ' linked devices' + (v ? '' : ' (the usual)') + '. Devices already linked stay linked either way.', false, false, function (reason) { return post('/api/admin/device-limit', { userId: u.id, limit: v === '' ? null : Number(v), reason: reason }); }, id);
       });
       lim.appendChild(limBtn); box.appendChild(lim);
-      // Dec 27, 2026 (owner): the account's profiles as checkboxes, for a linked device and for one being linked.
-      var profs = d.profiles || [];
-      function profileChecks(on, label) {
-        var w = el('div', 'adm-profs'); w.setAttribute('role', 'group'); w.setAttribute('aria-label', label);
-        profs.forEach(function (p) {
-          var l = el('label'), c = el('input'); c.type = 'checkbox'; c.defaultChecked = on.indexOf(p.id) >= 0; c.dataset.id = p.id;
-          l.appendChild(c); l.appendChild(document.createTextNode(' ' + p.name + (p.kids ? ' (Kids)' : ''))); w.appendChild(l);
-        });
-        w.ids = function () { return Array.prototype.filter.call(w.querySelectorAll('input'), function (c) { return c.checked; }).map(function (c) { return c.dataset.id; }); };
-        return w;
-      }
-      function profileList(ids) { return profs.filter(function (p) { return ids.indexOf(p.id) >= 0; }).map(function (p) { return p.name; }).join(', '); }
       var LOGINS = ' Playlists that are new to it may wait until they sign in on the website with their passkey.';
       // Dec 27, 2026 (owner): link a device from the code a person sends to support.
       if (u.status === 'active') {

@@ -10,7 +10,7 @@
 import { json, body, randomToken, sendSignInLink } from './auth.js';
 import { handleMapsAdmin } from './maps.js';
 import { backupsFor, MAX_DEVICES, lookupForAdmin, linkForAdmin } from './devices.js';
-import { removeAccountPlaylist, renameAccountPlaylist } from './playlists.js';
+import { removeAccountPlaylist, renameAccountPlaylist, addPlaylistForAdmin } from './playlists.js';
 import { setDeviceProfiles } from './profiles.js';
 import { adminLicense, licenseFor, licensesByUser, endingSoon } from './licenses.js';
 import { adminReseller, adminLinesFor, handleResellerAdmin, adminPackages, hostsFor, configured as resellerOn } from './reseller.js';
@@ -94,7 +94,7 @@ async function userDetail(env, url) {
             (SELECT COUNT(*) FROM device_playlists dp JOIN devices dv ON dv.id = dp.device_id AND dv.revoked_at IS NULL
               WHERE dp.user_id = ?1 AND dp.remote_id IS NULL) AS device_only`).bind(u.id).first();
   const [devices, sessions, passkeys, notes, log, pkFails, profiles, onDevice] = await Promise.all([
-    all('SELECT id, name, model, app_version, created_at, last_seen, revoked_at, managed_at FROM devices WHERE user_id = ?1 ORDER BY revoked_at IS NOT NULL, last_seen DESC'),
+    all('SELECT id, name, model, app_version, created_at, last_seen, revoked_at, managed_at, pubkey FROM devices WHERE user_id = ?1 ORDER BY revoked_at IS NOT NULL, last_seen DESC'),
     all('SELECT label, method, created_at, last_seen, expires_at FROM sessions WHERE user_id = ?1 ORDER BY last_seen DESC'),
     all('SELECT name, created_at, last_used FROM passkeys WHERE user_id = ?1 ORDER BY created_at'),
     all('SELECT admin_email, at, text FROM admin_notes WHERE user_id = ?1 ORDER BY at DESC'),
@@ -104,22 +104,25 @@ async function userDetail(env, url) {
     all('SELECT device_id, profile_id FROM device_profiles WHERE user_id = ?1'),
   ]);
   // Dec 7, 2026 (owner): each playlist in the account, so an admin can rename or remove one.
-  const accountPlaylists = (await all(`SELECT p.id, p.name, p.type, p.created_at, p.removing,
+  const accountPlaylists = (await all(`SELECT p.id, p.name, p.type, p.created_at, p.removing, (p.sealed IS NOT NULL AND p.vault IS NULL) AS unkept,
       (SELECT COUNT(*) FROM profile_playlists pp WHERE pp.playlist_id = p.id) AS profiles,
       (SELECT COUNT(*) FROM playlist_targets t WHERE t.playlist_id = p.id AND t.status = 'done' AND t.action != 'remove') AS on_devices,
-      (SELECT COUNT(*) FROM playlist_targets t WHERE t.playlist_id = p.id AND t.status != 'done') AS waiting,
+      (SELECT COUNT(*) FROM playlist_targets t WHERE t.playlist_id = p.id AND t.status NOT IN ('done', 'failed')) AS waiting,
+      (SELECT COUNT(*) FROM playlist_targets t WHERE t.playlist_id = p.id AND t.status = 'failed') AS failed,
       (SELECT GROUP_CONCAT(r.line_id) FROM reseller_lines r WHERE r.playlist_id = p.id) AS line
     FROM account_playlists p WHERE p.user_id = ?1 ORDER BY p.created_at`)).map((p) => ({ id: p.id, name: p.name, type: p.type, createdAt: p.created_at,
-      removing: Boolean(p.removing), profiles: p.profiles, onDevices: p.on_devices, waiting: p.waiting, line: p.line || null }));
+      removing: Boolean(p.removing), profiles: p.profiles, onDevices: p.on_devices, waiting: p.waiting, failed: p.failed, unkept: Boolean(p.unkept), line: p.line || null }));
   return json({
     user: { id: u.id, email: u.email, status: u.status, role: u.role, createdAt: u.created_at, lastSignIn: u.last_sign_in, watchHistory: Boolean(u.watch_history), deviceLimit: u.device_limit || MAX_DEVICES, deviceLimitCustom: Boolean(u.device_limit), usualDeviceLimit: MAX_DEVICES, playlists: counts?.playlists || 0, deviceOnlyPlaylists: counts?.device_only || 0, license: await licenseFor(env, u.id) },
     licenses: (await env.DB.prepare('SELECT kind, starts_at, ends_at, source, granted_by, note, created_at, revoked_at FROM licenses WHERE user_id = ?1 ORDER BY created_at DESC').bind(u.id).all()).results
       .map((l) => ({ kind: l.kind, startsAt: l.starts_at, endsAt: l.ends_at, source: l.source, by: l.granted_by, note: l.note, revokedAt: l.revoked_at })),
-    devices: devices.map((d) => ({ id: d.id, name: d.name, model: d.model, appVersion: d.app_version, linkedAt: d.created_at, lastSeen: d.last_seen, removedAt: d.revoked_at, managed: Boolean(d.managed_at), profiles: onDevice.filter((x) => x.device_id === d.id).map((x) => x.profile_id) })),
+    devices: devices.map((d) => ({ id: d.id, name: d.name, model: d.model, appVersion: d.app_version, linkedAt: d.created_at, lastSeen: d.last_seen, removedAt: d.revoked_at, managed: Boolean(d.managed_at), pubkey: d.revoked_at ? null : d.pubkey, profiles: onDevice.filter((x) => x.device_id === d.id).map((x) => x.profile_id) })),
     profiles: profiles.map((p) => ({ id: p.id, name: p.name, kids: Boolean(p.kids) })),
     sessions: sessions.filter((s) => s.expires_at > Date.now()).map((s) => ({ label: s.label, method: s.method, createdAt: s.created_at, lastSeen: s.last_seen })),
     passkeys: passkeys.map((p) => ({ name: p.name, createdAt: p.created_at, lastUsed: p.last_used })),
     accountPlaylists,
+    // Public keys (here and on devices): Add playlist locks the link for them in the admin's browser.
+    accountPubkey: (await env.DB.prepare('SELECT pubkey FROM account_keys WHERE user_id = ?1').bind(u.id).first())?.pubkey || null,
     passkeyFailures: pkFails.map((f) => ({ at: f.at, browser: f.browser, step: f.step, error: f.error, message: f.message })),
     notes: notes.map((n) => ({ by: n.admin_email, at: n.at, text: n.text })),
     backups: (await backupsFor(env, u.id)).map((x) => ({ name: x.name, createdAt: x.createdAt, size: x.size, removed: x.removed })),
@@ -160,6 +163,19 @@ async function playlistRename(request, env, admin) {
   return json({ ok: true });
 }
 
+/** POST /api/admin/playlist/add {userId, name, profiles:[ids], seals:[{deviceId, payload}], sealed?, reason}: an M3U playlist. */
+async function playlistAdd(request, env, admin) {
+  const b = await body(request);
+  const reason = needReason(b);
+  const u = await target(env, b?.userId);
+  if (!u) return json({ error: 'No such account.' }, 404);
+  if (u.status !== 'active') return json({ error: 'This account is suspended.' }, 400);
+  if (!reason) return json({ error: 'Give a reason; it goes in the audit log.' }, 400);
+  const r = await addPlaylistForAdmin(env, u.id, b);
+  if (r.error) return json({ error: r.error }, r.status);
+  await audit(env, admin, 'playlist_add', u, `${r.name} (M3U), ${r.devices} device${r.devices === 1 ? '' : 's'}, profiles: ${await profileNames(env, u.id, r.profiles)}`, reason);
+  return json({ ok: true, id: r.id, devices: r.devices });
+}
 async function playlistRemove(request, env, admin) {
   const b = await body(request);
   const u = await target(env, b?.userId);
@@ -365,6 +381,7 @@ export async function handleAdminApi(request, env, url, user) {
   switch (p) {
     case '/api/admin/note': return addNote(request, env, user);
     case '/api/admin/playlist/rename': return playlistRename(request, env, user);
+    case '/api/admin/playlist/add': return playlistAdd(request, env, user);
     case '/api/admin/playlist/remove': return playlistRemove(request, env, user);
     case '/api/admin/license': return adminLicense(request, env, user, audit, body);
     case '/api/admin/revoke-tv': return revokeTv(request, env, user);
