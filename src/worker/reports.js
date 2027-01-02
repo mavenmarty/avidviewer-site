@@ -24,6 +24,9 @@
 //
 // Matching: each report gets match keys (signaturesOf). When the admin adds a report to a bug, its keys are learned
 // (bug_signatures); a later report whose app keys are all learned for open bugs is added to them by itself.
+// Jan 2, 2027 (owner): a bug is suggested only while it's open, or when it was fixed in a version newer than the
+// report's; adding a report to a closed bug teaches nothing; and a playback log is matched only on what happened since
+// the same device's last log (each log carries weeks of old entries).
 
 import { json, body, randomToken, sha256hex, ipOf } from './auth.js';
 
@@ -84,6 +87,33 @@ export function signaturesOf(kind, text) {
     if (/data stopped arriving/i.test(t)) out.push('provider|paused');
   }
   return out;
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * When a playback log's line happened ("Dec 31 22:46:54  ERROR …", the TV's own clock, no year), as a number to compare
+ * with lines of the same device's other logs; the year comes from when the log was sent. null: not an entry.
+ */
+function lineTime(line, sentAt) {
+  const m = /^([A-Z][a-z]{2}) (\d{1,2}) (\d\d):(\d\d):(\d\d) /.exec(line);
+  const mon = m ? MONTHS.indexOf(m[1]) : -1;
+  if (mon < 0) return null;
+  const at = (y) => Date.UTC(y, mon, +m[2], +m[3], +m[4], +m[5]);
+  const year = new Date(sentAt).getUTCFullYear();
+  return at(year) > sentAt + 2 * DAY ? at(year - 1) : at(year);
+}
+
+/** The entries of playback log [text] newer than the last entry of the same device's previous log [prev] ({body, created_at}). */
+export function newEntries(text, sentAt, prev) {
+  let last = null;
+  for (const l of String(prev?.body || '').split('\n')) {
+    const t = lineTime(l, prev.created_at);
+    if (t !== null && (last === null || t > last)) last = t;
+  }
+  if (last === null) return text;
+  // The lines at the top (counts and causes over the whole log) have no time, so they go too.
+  return String(text).split('\n').filter((l) => { const t = lineTime(l, sentAt); return t !== null && t > last; }).join('\n');
 }
 
 const appKeys = (sigs) => sigs.filter((s) => !s.startsWith('provider|'));
@@ -207,11 +237,15 @@ async function autoMatch(env, id, sigs) {
   return [...bugs];
 }
 
-/** For the queue: bugs whose learned keys match some of the report's keys. */
-async function suggestions(env, sigs) {
+/**
+ * For the queue: bugs whose learned keys match some of the report's keys. Only open bugs, and ones fixed in a version
+ * newer than the report's [version].
+ */
+async function suggestions(env, sigs, version) {
   const out = [];
   for (const k of appKeys(sigs)) {
-    const row = await env.DB.prepare('SELECT s.bug, b.title, b.status FROM bug_signatures s LEFT JOIN bugs b ON b.number = s.bug WHERE s.signature = ?1').bind(k).first();
+    const row = await env.DB.prepare('SELECT s.bug, b.title, b.state, b.status, b.fixed_in FROM bug_signatures s LEFT JOIN bugs b ON b.number = s.bug WHERE s.signature = ?1').bind(k).first();
+    if (row?.state === 'closed' && !(row.status === 'fixed' && row.fixed_in && vnum(version) >= 0 && vnum(version) < vnum(row.fixed_in))) continue;
     if (row && !out.some((x) => x.bug === row.bug)) out.push({ bug: row.bug, title: row.title || '', status: row.status || 'open', key: k });
   }
   return out;
@@ -237,7 +271,10 @@ export async function tvReport(request, env, device) {
   }
   const id = relay ? String(b.id) : 'AVR-' + [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.toString(16).padStart(2, '0')).join('');
   if (relay && await env.DB.prepare('SELECT 1 FROM reports WHERE id = ?1').bind(id).first()) return json({ ok: true, id, linked: Boolean(device) });
-  const sigs = signaturesOf(kind, text);
+  // (the device's last playback log; "Channels matched by name" lists are sent as playback reports too)
+  const prev = kind === 'playback' && device ? await env.DB.prepare(`SELECT body, created_at FROM reports
+    WHERE device_id = ?1 AND kind = 'playback' AND body LIKE 'Playback log:%' ORDER BY created_at DESC LIMIT 1`).bind(device.id).first() : null;
+  const sigs = signaturesOf(kind, prev ? newEntries(text, now, prev) : text);
   await env.DB.prepare(`INSERT INTO reports (id, kind, device_id, user_id, app_version, device_info, summary, body, signatures, state, source, ip_hash, created_at, updated_at)
     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'new', ?10, ?11, ?12, ?12)`)
     .bind(id, kind, device?.id || null, device?.user_id || null, version, clip(b.device, 200), clip(b.summary, 300), text, JSON.stringify(sigs), relay ? 'relay' : 'app', ipHash, now).run();
@@ -450,7 +487,7 @@ export async function adminReports(env) {
   };
   const links = await linkRows([...fresh, ...autoRows].map((r) => r.id));
   const queue = [];
-  for (const r of fresh) queue.push(adminRow(r, links.get(r.id), await suggestions(env, parse(r.signatures, []))));
+  for (const r of fresh) queue.push(adminRow(r, links.get(r.id), await suggestions(env, parse(r.signatures, []), r.app_version)));
   const bugs = (await env.DB.prepare(`SELECT b.number, b.title, b.state, b.status, b.fixed_in, b.fixed_at, b.public_note,
       (SELECT COUNT(*) FROM report_bugs rb WHERE rb.bug = b.number) AS reports,
       (SELECT COUNT(DISTINCT COALESCE(r.device_id, r.device_info)) FROM report_bugs rb JOIN reports r ON r.id = rb.report_id WHERE rb.bug = b.number) AS devices,
@@ -479,7 +516,7 @@ export async function adminReport(env, url) {
   if (!r) return json({ error: 'Not found.' }, 404);
   const links = (await env.DB.prepare('SELECT rb.bug, rb.auto, rb.added_at, b.title FROM report_bugs rb LEFT JOIN bugs b ON b.number = rb.bug WHERE rb.report_id = ?1').bind(r.id).all()).results;
   const notes = (await env.DB.prepare('SELECT text, at FROM report_notes WHERE report_id = ?1 ORDER BY at').bind(r.id).all()).results;
-  return json({ ...adminRow(r, links, await suggestions(env, parse(r.signatures, []))), userId: r.user_id || null, body: r.body, notes });
+  return json({ ...adminRow(r, links, await suggestions(env, parse(r.signatures, []), r.app_version)), userId: r.user_id || null, body: r.body, notes });
 }
 
 /**
@@ -530,20 +567,24 @@ export async function adminTriage(request, env, admin, audit) {
   const now = Date.now();
   const sigs = parse(r.signatures, []);
   const action = String(b?.action || '');
-  const learn = (n) => {
+  const learn = async (n) => {
     // Learn the report's app keys for this bug: crash keys always; a playback log's only when it has one app key
     // (a log usually shows several problems, so its keys say little about which bug it belongs to).
     const keys = appKeys(sigs);
     if (r.kind === 'playback' && keys.length !== 1) return [];
+    // A closed bug learns nothing: its keys would keep pulling in later reports (#30, #31 and #32 did, for weeks).
+    if ((await env.DB.prepare('SELECT state FROM bugs WHERE number = ?1').bind(n).first())?.state === 'closed') return [];
     return keys.map((k) => env.DB.prepare('INSERT INTO bug_signatures (signature, bug, added_at) VALUES (?1, ?2, ?3) ON CONFLICT(signature) DO UPDATE SET bug = ?2, added_at = ?3').bind(k, n, now));
   };
   switch (action) {
     case 'add': {
       const nums = (Array.isArray(b?.bugs) ? b.bugs : [b?.bug]).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 5);
       if (!nums.length) return json({ error: 'Which bug? Give its number.' }, 400);
+      const learned = [];
+      for (const n of nums) learned.push(...await learn(n));
       await env.DB.batch([
         ...nums.map((n) => env.DB.prepare('INSERT INTO report_bugs (report_id, bug, auto, added_at) VALUES (?1, ?2, 0, ?3) ON CONFLICT(report_id, bug) DO UPDATE SET auto = 0').bind(r.id, n, now)),
-        ...nums.flatMap(learn),
+        ...learned,
         env.DB.prepare("UPDATE reports SET state = 'triaged', triaged_at = ?2, updated_at = ?2, reopened_at = NULL WHERE id = ?1").bind(r.id, now),
       ]);
       await audit(env, admin, 'report_add', null, `${r.id} → #${nums.join(', #')}`);
@@ -565,7 +606,7 @@ export async function adminTriage(request, env, admin, audit) {
       await env.DB.batch([
         env.DB.prepare('INSERT INTO bugs (number, title, state, status, updated_at) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(number) DO NOTHING').bind(issue.number, title, 'open', 'open', now),
         env.DB.prepare('INSERT OR IGNORE INTO report_bugs (report_id, bug, auto, added_at) VALUES (?1, ?2, 0, ?3)').bind(r.id, issue.number, now),
-        ...learn(issue.number),
+        ...await learn(issue.number),
         env.DB.prepare("UPDATE reports SET state = 'triaged', triaged_at = ?2, updated_at = ?2, reopened_at = NULL WHERE id = ?1").bind(r.id, now),
       ]);
       await audit(env, admin, 'report_file', null, `${r.id} → #${issue.number}`);
